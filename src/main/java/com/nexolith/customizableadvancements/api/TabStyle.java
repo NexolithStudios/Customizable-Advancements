@@ -107,7 +107,7 @@ public record TabStyle(
     Map.of()
   );
 
-  /** Accent for a frame type: the tab's override, else the Super Suits defaults. */
+  /** Accent for a frame type: the tab's override, else the built-in defaults. */
   public int accent(AdvancementType type) {
     Integer custom = accents.get(type.getSerializedName());
     if (custom != null) return custom;

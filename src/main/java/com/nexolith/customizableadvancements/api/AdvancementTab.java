@@ -310,6 +310,9 @@ public final class AdvancementTab {
 
     /** 0 = no darkening, 1 = black. */
     public Builder darken(float amount) {
+      if (amount < 0f || amount > 1f) throw new IllegalArgumentException(
+        "darken must be 0-1, got " + amount + " in tab " + id
+      );
       this.darken = amount;
       return this;
     }
@@ -321,6 +324,9 @@ public final class AdvancementTab {
     }
 
     public Builder lineWidth(int width) {
+      if (width < 1 || width > 6) throw new IllegalArgumentException(
+        "lineWidth must be 1-6, got " + width + " in tab " + id
+      );
       this.lineWidth = width;
       return this;
     }

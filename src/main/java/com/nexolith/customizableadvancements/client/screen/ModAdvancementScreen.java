@@ -35,6 +35,7 @@ public class ModAdvancementScreen
   extends Screen
   implements ClientAdvancements.Listener
 {
+
   private static final int SIDEBAR_W = 130;
   private static final int DETAILS_W = 160;
   private static final int HEADER_H = 26;
@@ -794,6 +795,7 @@ public class ModAdvancementScreen
   @Override
   public boolean mouseClicked(double mx, double my, int button) {
     if (super.mouseClicked(mx, my, button)) return true;
+    setFocused(null);
 
     if (mx < SIDEBAR_W && my >= TABS_Y) {
       int index = (int) ((my - TABS_Y + sidebarScroll) / TAB_H);

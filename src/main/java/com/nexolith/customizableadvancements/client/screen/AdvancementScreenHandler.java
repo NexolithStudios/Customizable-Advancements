@@ -15,13 +15,13 @@ import net.neoforged.neoforge.client.event.ScreenEvent;
 public final class AdvancementScreenHandler {
   @SubscribeEvent
   static void onOpen(ScreenEvent.Opening event) {
-    if (!(event.getNewScreen() instanceof AdvancementsScreen)) return;
+    if (!(event.getNewScreen() instanceof AdvancementsScreen vanilla)) return;
     Minecraft mc = Minecraft.getInstance();
     if (mc.player == null) return;
     event.setNewScreen(
       new ModAdvancementScreen(
         mc.player.connection.getAdvancements(),
-        event.getCurrentScreen()
+        vanilla.lastScreen
       )
     );
   }
