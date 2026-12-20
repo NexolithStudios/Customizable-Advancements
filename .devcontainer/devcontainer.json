@@ -1,0 +1,131 @@
+{
+  "name": "Java Development",
+  "image": "mcr.microsoft.com/devcontainers/base:bookworm",
+  "features": {
+    "ghcr.io/devcontainers/features/common-utils:2": {
+      "installZsh": true,
+      "configureZshAsDefaultShell": true,
+      "installOhMyZsh": true,
+      "installOhMyZshConfig": true
+    },
+    "ghcr.io/devcontainers/features/java:1": {
+      "version": "21",
+      "installGradle": true,
+      "installMaven": true
+    },
+    "ghcr.io/devcontainers/features/git:1": {
+      "version": "latest",
+      "ppa": true
+    },
+    "ghcr.io/devcontainers/features/github-cli:1": {
+      "version": "latest"
+    },
+    "ghcr.io/devcontainers/features/git-lfs:1": {}
+  },
+  "hostRequirements": {
+    "cpus": 4
+  },
+  "containerEnv": {
+    "JAVA_TOOL_OPTIONS": "-Dfile.encoding=UTF-8"
+  },
+  "postCreateCommand": "bash .devcontainer/post-create.sh",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "vscjava.vscode-java-pack",
+        "vscjava.vscode-gradle",
+        "vscjava.vscode-maven",
+        "esbenp.prettier-vscode",
+        "usernamehw.errorlens",
+        "wayou.vscode-todo-highlight",
+        "ultram4rine.vscode-choosealicense",
+        "redhat.vscode-xml",
+        "redhat.vscode-yaml",
+        "RedCMD.json-embedded-languages",
+        "rudrapatel.prettier-plugin-java-vscode"
+      ],
+      "settings": {
+        "workbench.colorTheme": "Dark Modern",
+        "workbench.iconTheme": "vscode-modern-icons",
+        "editor.fontFamily": "monospace",
+        "editor.fontLigatures": true,
+        "editor.fontSize": 14,
+        "editor.tabSize": 4,
+        "editor.insertSpaces": true,
+        "editor.wordWrap": "on",
+        "editor.cursorBlinking": "phase",
+        "editor.cursorSmoothCaretAnimation": "on",
+        "editor.smoothScrolling": true,
+        "editor.bracketPairColorization.enabled": true,
+        "editor.guides.bracketPairs": "active",
+        "editor.guides.bracketPairsHorizontal": true,
+        "editor.formatOnSave": true,
+        "editor.defaultFormatter": "esbenp.prettier-vscode",
+        "editor.codeActionsOnSave": {
+          "source.organizeImports": "explicit"
+        },
+        "explorer.compactFolders": false,
+        "explorer.confirmDelete": false,
+        "files.encoding": "utf8",
+        "files.eol": "\n",
+        "files.insertFinalNewline": true,
+        "files.trimFinalNewlines": true,
+        "files.trimTrailingWhitespace": true,
+        "files.associations": {
+          "*.json": "json",
+          "devcontainer.json": "jsonc",
+          "NOTICE": "markdown"
+        },
+        "terminal.integrated.defaultProfile.linux": "zsh",
+        "terminal.integrated.fontFamily": "monospace",
+        "terminal.integrated.fontSize": 13,
+        "terminal.integrated.scrollback": 10000,
+        "git.autofetch": true,
+        "license.author": "Killer88967",
+        "license.default": "apache-2.0",
+        "java.configuration.updateBuildConfiguration": "automatic",
+        "java.compile.nullAnalysis.mode": "disabled",
+        "java.import.gradle.enabled": true,
+        "java.format.enabled": true,
+        "gradle.nestedProjects": true,
+        "[java]": {
+          "editor.defaultFormatter": "RudraPatel.prettier-plugin-java-vscode",
+          "editor.formatOnSave": true,
+          "editor.tabSize": 4,
+          "editor.insertSpaces": true
+        },
+        "[json]": {
+          "editor.defaultFormatter": "esbenp.prettier-vscode"
+        },
+        "[markdown]": {
+          "editor.wordWrap": "off"
+        },
+        "todohighlight.keywords": [
+          {
+            "text": "FINDME",
+            "color": "#C678DD",
+            "backgroundColor": "#282C34"
+          },
+          {
+            "text": "IDEA",
+            "color": "#E5C07B",
+            "backgroundColor": "#282C34"
+          },
+          {
+            "text": "DEPRECATED",
+            "color": "#E06C75",
+            "backgroundColor": "#282C34"
+          }
+        ],
+        "chat.mcp.gallery.enabled": true,
+        "chat.mcp.access": "all",
+        "github.copilot.enable": {
+          "*": false,
+          "plaintext": false,
+          "markdown": false,
+          "scminput": false
+        }
+      }
+    }
+  }
+}
