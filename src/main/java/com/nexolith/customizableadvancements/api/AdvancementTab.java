@@ -1,0 +1,411 @@
+package com.nexolith.customizableadvancements.api;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.TreeMap;
+import java.util.function.Consumer;
+import net.minecraft.advancements.Advancement;
+import net.minecraft.advancements.AdvancementHolder;
+import net.minecraft.advancements.AdvancementRequirements;
+import net.minecraft.advancements.AdvancementRewards;
+import net.minecraft.advancements.AdvancementType;
+import net.minecraft.advancements.Criterion;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.ItemLike;
+import net.minecraft.world.phys.Vec2;
+import org.jetbrains.annotations.Nullable;
+
+/**
+ * One advancement tab defined in code: its advancements (data) and its look (assets).
+ * Advancement ids are "<tab>/<name>", the root is "<tab>/root".
+ */
+public final class AdvancementTab {
+  private final ResourceLocation id;
+  private final ResourceLocation background;
+  private final TabStyle style;
+  private final List<Node> nodes;
+
+  private AdvancementTab(
+    ResourceLocation id,
+    ResourceLocation background,
+    TabStyle style,
+    List<Node> nodes
+  ) {
+    this.id = id;
+    this.background = background;
+    this.style = style;
+    this.nodes = nodes;
+  }
+
+  public static Builder builder(ResourceLocation id) {
+    return new Builder(id);
+  }
+
+  public ResourceLocation rootId() {
+    return nodeId("root");
+  }
+
+  public ResourceLocation nodeId(String name) {
+    return id.withSuffix("/" + name);
+  }
+
+  public TabStyle style() {
+    return style;
+  }
+
+  /** Builds and saves every advancement in this tab, parents before children. */
+  public void saveAdvancements(Consumer<AdvancementHolder> saver) {
+    Map<String, AdvancementHolder> built = new HashMap<>();
+    for (Node node : nodes) {
+      Advancement.Builder builder = Advancement.Builder.advancement();
+      if (node.parent != null) {
+        AdvancementHolder parent = built.get(node.parent);
+        if (parent == null) {
+          throw new IllegalStateException(
+            "Advancement '" +
+              node.name +
+              "' in tab " +
+              id +
+              " has parent '" +
+              node.parent +
+              "', which doesn't exist or is defined after it"
+          );
+        }
+        builder.parent(parent);
+      }
+      if (node.criteria.isEmpty()) {
+        throw new IllegalStateException(
+          "Advancement '" + node.name + "' in tab " + id + " has no criteria"
+        );
+      }
+
+      String key = langKey(node.name);
+      builder.display(
+        node.icon,
+        Component.translatableWithFallback(key + ".title", node.title),
+        Component.translatableWithFallback(
+          key + ".description",
+          node.description
+        ),
+        node.parent == null ? background : null,
+        node.type,
+        node.toast,
+        node.announce,
+        node.hidden
+      );
+
+      node.criteria.forEach(builder::addCriterion);
+      builder.requirements(
+        node.anyOf
+          ? AdvancementRequirements.Strategy.OR
+          : AdvancementRequirements.Strategy.AND
+      );
+      if (node.xp > 0) builder.rewards(
+        AdvancementRewards.Builder.experience(node.xp)
+      );
+
+      built.put(node.name, builder.save(saver, nodeId(node.name).toString()));
+    }
+  }
+
+  private String langKey(String name) {
+    return (
+      "advancements." +
+      id.getNamespace() +
+      "." +
+      id.getPath().replace('/', '.') +
+      "." +
+      name
+    );
+  }
+
+  /** locale -> (translatation key -> text) for every manual translation in this tab. */
+  public Map<String, Map<String, String>> translations() {
+    Map<String, Map<String, String>> out = new TreeMap<>();
+    for (Node node : nodes) {
+      String key = langKey(node.name);
+      node.translations.forEach((locale, text) -> {
+        Map<String, String> lang = out.computeIfAbsent(locale, l ->
+          new TreeMap<>()
+        );
+        lang.put(key + ".title", text[0]);
+        if (text[1] != null) lang.put(key + ".description", text[1]);
+      });
+    }
+    return out;
+  }
+
+  // ---------- nodes ----------
+
+  public static final class Node {
+    private final String name;
+    private final @Nullable String parent;
+    private ItemStack icon = new ItemStack(Items.BARRIER);
+    private String title;
+    private String description = "";
+    private AdvancementType type = AdvancementType.TASK;
+    private boolean toast = true;
+    private boolean announce = true;
+    private boolean hidden;
+    private final Map<String, Criterion<?>> criteria = new LinkedHashMap<>();
+    private boolean anyOf;
+    private int xp;
+    private @Nullable Vec2 position;
+    private final Map<String, String[]> translations = new LinkedHashMap<>();
+
+    private Node(String name, @Nullable String parent) {
+      this.name = name;
+      this.parent = parent;
+      this.title = name;
+    }
+
+    public Node icon(ItemLike item) {
+      this.icon = new ItemStack(item);
+      return this;
+    }
+
+    public Node icon(ItemStack stack) {
+      this.icon = stack.copy();
+      return this;
+    }
+
+    /** English text; translators can override "advancements.<ns>.<tab>.<name>.title". */
+    public Node title(String title) {
+      this.title = title;
+      return this;
+    }
+
+    public Node description(String description) {
+      this.description = description;
+      return this;
+    }
+
+    /** Manual translation, e.g. translate("ru_ru", "Сырьё", "Соберите железо..."). */
+    public Node translate(
+      String locale,
+      String title,
+      @Nullable String description
+    ) {
+      String code = locale.toLowerCase(Locale.ROOT);
+      if (!code.matches("[a-z]{2,3}_[a-z0-9]{2,4}")) {
+        throw new IllegalArgumentException(
+          "Bad locale '" +
+            locale +
+            "' on '" +
+            name +
+            "', expected a code like ru_ru or pt_br"
+        );
+      }
+      translations.put(code, new String[] { title, description });
+      return this;
+    }
+
+    /** Translates only the title. */
+    public Node translate(String locale, String title) {
+      return translate(locale, title, null);
+    }
+
+    public Node goal() {
+      this.type = AdvancementType.GOAL;
+      return this;
+    }
+
+    public Node challenge() {
+      this.type = AdvancementType.CHALLENGE;
+      return this;
+    }
+
+    /** Hidden until completed. */
+    public Node hidden() {
+      this.hidden = true;
+      return this;
+    }
+
+    /** No toast and no chat message. */
+    public Node silent() {
+      this.toast = false;
+      this.announce = false;
+      return this;
+    }
+
+    public Node criterion(String key, Criterion<?> criterion) {
+      criteria.put(key, criterion);
+      return this;
+    }
+
+    /** Completes when any criterion is met (default: all). */
+    public Node anyOf() {
+      this.anyOf = true;
+      return this;
+    }
+
+    public Node xp(int amount) {
+      this.xp = amount;
+      return this;
+    }
+
+    /** Manual grid position (columns, rows). Leave unset to use vanilla's automatic layout. */
+    public Node at(float x, float y) {
+      this.position = new Vec2(x, y);
+      return this;
+    }
+  }
+
+  // ---------- builder ----------
+
+  public static final class Builder {
+    private final ResourceLocation id;
+    private ResourceLocation background = ResourceLocation.withDefaultNamespace(
+      "textures/gui/advancements/backgrounds/stone.png"
+    );
+    private int order = TabStyle.DEFAULT_ORDER;
+    private int backgroundColor = TabStyle.DEFAULT.backgroundColor();
+    private final List<TabStyle.Layer> layers = new ArrayList<>();
+    private float darken = TabStyle.DEFAULT.darken();
+    private int lineColor = TabStyle.DEFAULT.lineColor();
+    private Optional<Integer> lineDoneColor = Optional.empty();
+    private int lineWidth = TabStyle.DEFAULT.lineWidth();
+    private TabStyle.LineStyle lineStyle = TabStyle.LineStyle.ELBOW;
+    private final Map<String, Integer> accents = new LinkedHashMap<>();
+    private final Map<String, TabStyle.FrameSprites> frames =
+      new LinkedHashMap<>();
+    private Optional<Integer> titleColor = Optional.empty();
+    private Vec2 spacing = TabStyle.DEFAULT_SPACING;
+    private final List<Node> nodes = new ArrayList<>();
+
+    private Builder(ResourceLocation id) {
+      this.id = id;
+    }
+
+    /** Sidebar position; lower comes first. Tabs without one keep their normal order after these. */
+    public Builder order(int order) {
+      this.order = order;
+      return this;
+    }
+
+    /** Texture vanilla's screen (and other mods) use for this tab. */
+    public Builder background(ResourceLocation texture) {
+      this.background = texture;
+      return this;
+    }
+
+    public Builder backgroundColor(String hex) {
+      this.backgroundColor = TabStyle.color(hex);
+      return this;
+    }
+
+    /** Adds a background layer; layers draw in order. */
+    public Builder layer(TabStyle.Layer layer) {
+      layers.add(layer);
+      return this;
+    }
+
+    /** 0 = no darkening, 1 = black. */
+    public Builder darken(float amount) {
+      this.darken = amount;
+      return this;
+    }
+
+    public Builder lines(String color, String doneColor) {
+      this.lineColor = TabStyle.color(color);
+      this.lineDoneColor = Optional.of(TabStyle.color(doneColor));
+      return this;
+    }
+
+    public Builder lineWidth(int width) {
+      this.lineWidth = width;
+      return this;
+    }
+
+    public Builder lineStyle(TabStyle.LineStyle style) {
+      this.lineStyle = style;
+      return this;
+    }
+
+    public Builder accent(AdvancementType type, String hex) {
+      accents.put(type.getSerializedName(), TabStyle.color(hex));
+      return this;
+    }
+
+    /** Custom 24x24 frame texture for a type; locked may be null to grey out the obtained one. */
+    public Builder frame(
+      AdvancementType type,
+      ResourceLocation obtained,
+      @Nullable ResourceLocation locked
+    ) {
+      frames.put(
+        type.getSerializedName(),
+        new TabStyle.FrameSprites(obtained, Optional.ofNullable(locked))
+      );
+      return this;
+    }
+
+    public Builder titleColor(String hex) {
+      this.titleColor = Optional.of(TabStyle.color(hex));
+      return this;
+    }
+
+    /** Pixels per grid column/row (default 34 x 30). */
+    public Builder spacing(float x, float y) {
+      this.spacing = new Vec2(x, y);
+      return this;
+    }
+
+    /** The tab's root advancement (its icon and title are the tab's). Call first. */
+    public Builder root(Consumer<Node> setup) {
+      if (!nodes.isEmpty()) throw new IllegalStateException(
+        "root() must be called before node() in tab " + id
+      );
+      Node node = new Node("root", null);
+      setup.accept(node);
+      nodes.add(node);
+      return this;
+    }
+
+    public Builder node(String name, String parent, Consumer<Node> setup) {
+      Node node = new Node(name, parent);
+      setup.accept(node);
+      nodes.add(node);
+      return this;
+    }
+
+    public AdvancementTab build() {
+      if (nodes.isEmpty()) throw new IllegalStateException(
+        "Tab " + id + " has no root()"
+      );
+
+      Map<ResourceLocation, Vec2> positions = new LinkedHashMap<>();
+      for (Node node : nodes) {
+        if (node.position != null) positions.put(
+          id.withSuffix("/" + node.name),
+          node.position
+        );
+      }
+
+      TabStyle style = new TabStyle(
+        order,
+        backgroundColor,
+        List.copyOf(layers),
+        darken,
+        lineColor,
+        lineDoneColor,
+        lineWidth,
+        lineStyle,
+        Map.copyOf(accents),
+        Map.copyOf(frames),
+        titleColor,
+        spacing,
+        Map.copyOf(positions)
+      );
+      return new AdvancementTab(id, background, style, List.copyOf(nodes));
+    }
+  }
+}

@@ -1,0 +1,43 @@
+modLoader="javafml"
+loaderVersion="${loader_version_range}"
+license="${mod_license}"
+issueTrackerURL="https://github.com/NexolithStudios/Customizable-Advancements/issues"
+
+[[mods]]
+modId="${mod_id}"
+version="${mod_version}"
+displayName="${mod_name}"
+displayURL="https://github.com/NexolithStudios/Customizable-Advancements"
+authors="Nexolith Studios"
+# Client-side only: works on any server, with or without the mod installed there.
+displayTest="IGNORE_ALL_VERSION"
+description='''
+A redesigned advancement screen and toasts, with fully customizable tabs.
+Mods style their tabs with a datagen builder; resource packs can restyle any tab, vanilla included.
+'''
+
+[[accessTransformers]]
+file="META-INF/accesstransformer.cfg"
+
+[[dependencies.${mod_id}]]
+    modId="neoforge"
+    type="required"
+    versionRange="[${neo_version},)"
+    ordering="NONE"
+    side="BOTH"
+
+[[dependencies.${mod_id}]]
+    modId="minecraft"
+    type="required"
+    versionRange="${minecraft_version_range}"
+    ordering="NONE"
+    side="BOTH"
+
+# Both replace the advancement screen.
+[[dependencies.${mod_id}]]
+    modId="betteradvancements"
+    type="incompatible"
+    reason="Both mods replace the advancement screen. Use one or the other."
+    versionRange="[0,)"
+    ordering="NONE"
+    side="CLIENT"

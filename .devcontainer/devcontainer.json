@@ -42,7 +42,8 @@
         "redhat.vscode-xml",
         "redhat.vscode-yaml",
         "RedCMD.json-embedded-languages",
-        "rudrapatel.prettier-plugin-java-vscode"
+        "rudrapatel.prettier-plugin-java-vscode",
+        "zovo.zovo-color-highlight"
       ],
       "settings": {
         "workbench.colorTheme": "Dark Modern",

@@ -1,0 +1,15 @@
+{
+  "screen.customizable_advancements.advancements.search": "Search...",
+  "toast.customizable_advancements.task": "ADVANCEMENT UNLOCKED",
+  "toast.customizable_advancements.goal": "GOAL REACHED",
+  "toast.customizable_advancements.challenge": "CHALLENGE COMPLETE",
+  "toast.customizable_advancements.recipe": "RECIPE UNLOCKED",
+  "toast.customizable_advancements.recipes": "%s RECIPES UNLOCKED",
+
+  "advancement.customizable_advancements.type.task": "TASK",
+  "advancement.customizable_advancements.type.goal": "GOAL",
+  "advancement.customizable_advancements.type.challenge": "CHALLENGE",
+  "advancement.customizable_advancements.complete": "Complete",
+  "advancement.customizable_advancements.incomplete": "In progress",
+  "advancement.customizable_advancements.criteria": "Criteria"
+}
