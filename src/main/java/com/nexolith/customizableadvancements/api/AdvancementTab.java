@@ -139,7 +139,7 @@ public final class AdvancementTab {
         lang.put(key + ".title", text[0]);
         if (text[1] != null) lang.put(key + ".description", text[1]);
       });
-            node.criterionNames.forEach((criterion, text) ->
+      node.criterionNames.forEach((criterion, text) ->
         out
           .computeIfAbsent("en_us", l -> new TreeMap<>())
           .put(key + ".criteria." + criterion, text)
@@ -172,6 +172,8 @@ public final class AdvancementTab {
     private boolean anyOf;
     private int xp;
     private @Nullable Vec2 position;
+    private Optional<Integer> accent = Optional.empty();
+    private Optional<TabStyle.FrameSprites> frame = Optional.empty();
     private final Map<String, String[]> translations = new LinkedHashMap<>();
     private final Map<String, String> criterionNames = new LinkedHashMap<>();
     private final Map<String, Map<String, String>> criterionTranslations =
@@ -201,6 +203,23 @@ public final class AdvancementTab {
 
     public Node description(String description) {
       this.description = description;
+      return this;
+    }
+
+    /** Accent for just this advancement, overriding its frame type's. */
+    public Node accent(String hex) {
+      this.accent = Optional.of(TabStyle.color(hex));
+      return this;
+    }
+
+    /** Custom 24x24 frame for just this advancement; locked may be null to grey out obtained. */
+    public Node frame(
+      ResourceLocation obtained,
+      @Nullable ResourceLocation locked
+    ) {
+      this.frame = Optional.of(
+        new TabStyle.FrameSprites(obtained, Optional.ofNullable(locked))
+      );
       return this;
     }
 
@@ -321,6 +340,8 @@ public final class AdvancementTab {
       new LinkedHashMap<>();
     private Optional<Integer> titleColor = Optional.empty();
     private Vec2 spacing = TabStyle.DEFAULT_SPACING;
+    private Optional<String> group = Optional.empty();
+    private boolean dashLocked;
     private final List<Node> nodes = new ArrayList<>();
 
     private Builder(ResourceLocation id) {
@@ -401,6 +422,18 @@ public final class AdvancementTab {
       return this;
     }
 
+    /** Sidebar group; tabs sharing one collapse together. A lang key or plain text. */
+    public Builder group(String group) {
+      this.group = Optional.of(group);
+      return this;
+    }
+
+    /** Draw lines to not-yet-done advancements dashed. */
+    public Builder dashLocked() {
+      this.dashLocked = true;
+      return this;
+    }
+
     /** Pixels per grid column/row (default 34 x 30). */
     public Builder spacing(float x, float y) {
       this.spacing = new Vec2(x, y);
@@ -431,10 +464,14 @@ public final class AdvancementTab {
       );
 
       Map<ResourceLocation, Vec2> positions = new LinkedHashMap<>();
+      Map<ResourceLocation, TabStyle.NodeStyle> nodeStyles =
+        new LinkedHashMap<>();
       for (Node node : nodes) {
-        if (node.position != null) positions.put(
-          id.withSuffix("/" + node.name),
-          node.position
+        ResourceLocation nodeId = id.withSuffix("/" + node.name);
+        if (node.position != null) positions.put(nodeId, node.position);
+        if (node.accent.isPresent() || node.frame.isPresent()) nodeStyles.put(
+          nodeId,
+          new TabStyle.NodeStyle(node.accent, node.frame)
         );
       }
 
@@ -451,7 +488,10 @@ public final class AdvancementTab {
         Map.copyOf(frames),
         titleColor,
         spacing,
-        Map.copyOf(positions)
+        Map.copyOf(positions),
+        group,
+        Map.copyOf(nodeStyles),
+        dashLocked
       );
       return new AdvancementTab(id, background, style, List.copyOf(nodes));
     }

@@ -1,5 +1,6 @@
 {
   "screen.customizable_advancements.advancements.search": "Search...",
+  "screen.customizable_advancements.advancements.no_result": "No matches",
 
   "toast.customizable_advancements.task": "ADVANCEMENT UNLOCKED",
   "toast.customizable_advancements.goal": "GOAL REACHED",

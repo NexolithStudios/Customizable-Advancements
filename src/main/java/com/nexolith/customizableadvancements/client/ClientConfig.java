@@ -16,7 +16,7 @@ public final class ClientConfig {
   static {
     ModConfigSpec.Builder b = new ModConfigSpec.Builder();
 
-    b.push("toast");
+    b.push("toasts");
     REPLACE_ADVANCEMENT_TOASTS = b
       .comment("Use the redesigned advancement toasts (false = vanilla's)")
       .define("replaceAdvancementToasts", true);
@@ -25,13 +25,13 @@ public final class ClientConfig {
       .define("replaceRecipeToasts", true);
     SHOW_RECIPE_TOASTS = b
       .comment("Show recipe toasts at all")
-      .define("showRecipeToast", true);
+      .define("showRecipeToasts", true);
     COMPACT_TOASTS = b
       .comment("Smaller one-line toasts")
       .define("compactToasts", false);
     TOAST_DURATION = b
       .comment("Multiplier for how long toasts stay on screen")
-      .defineInRange("durationMutliplier", 1.0, 0.25, 4.0);
+      .defineInRange("durationMultiplier", 1.0, 0.25, 4.0);
     b.pop();
 
     b.push("screen");

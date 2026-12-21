@@ -29,7 +29,10 @@ public record TabStyle(
   Map<String, FrameSprites> frames,
   Optional<Integer> titleColor,
   Vec2 spacing,
-  Map<ResourceLocation, Vec2> positions
+  Map<ResourceLocation, Vec2> positions,
+  Optional<String> group,
+  Map<ResourceLocation, NodeStyle> nodes,
+  boolean dashLocked
 ) {
   public static final int DEFAULT_ORDER = 1000;
   public static final Vec2 DEFAULT_SPACING = new Vec2(34, 30);
@@ -86,7 +89,14 @@ public record TabStyle(
         ),
         Codec.unboundedMap(ResourceLocation.CODEC, VEC2)
           .optionalFieldOf("positions", Map.of())
-          .forGetter(TabStyle::positions)
+          .forGetter(TabStyle::positions),
+        Codec.STRING.optionalFieldOf("group").forGetter(TabStyle::group),
+        Codec.unboundedMap(ResourceLocation.CODEC, NodeStyle.CODEC)
+          .optionalFieldOf("nodes", Map.of())
+          .forGetter(TabStyle::nodes),
+        Codec.BOOL.optionalFieldOf("dash_locked", false).forGetter(
+          TabStyle::dashLocked
+        )
       )
       .apply(i, TabStyle::new)
   );
@@ -104,7 +114,10 @@ public record TabStyle(
     Map.of(),
     Optional.empty(),
     DEFAULT_SPACING,
-    Map.of()
+    Map.of(),
+    Optional.empty(),
+    Map.of(),
+    false
   );
 
   /** Accent for a frame type: the tab's override, else the built-in defaults. */
@@ -120,6 +133,23 @@ public record TabStyle(
 
   public Optional<FrameSprites> frame(AdvancementType type) {
     return Optional.ofNullable(frames.get(type.getSerializedName()));
+  }
+
+  /** Accent for one advancement: its node override, else its frame type's. */
+  public int accent(ResourceLocation advancement, AdvancementType type) {
+    NodeStyle node = nodes.get(advancement);
+    if (node != null && node.accent().isPresent()) return node.accent().get();
+    return accent(type);
+  }
+
+  /** Frame for one advancement: its node override, else its frame type's. */
+  public Optional<FrameSprites> frame(
+    ResourceLocation advancement,
+    AdvancementType type
+  ) {
+    NodeStyle node = nodes.get(advancement);
+    if (node != null && node.frame().isPresent()) return node.frame();
+    return frame(type);
   }
 
   /** Parses "#RRGGBB" or "#AARRGGBB"; throws on bad input (for builders). */
@@ -219,9 +249,27 @@ public record TabStyle(
     );
   }
 
+  /** Per-advancement look, overriding the frame type's accent and frame. */
+  public record NodeStyle(
+    Optional<Integer> accent,
+    Optional<FrameSprites> frame
+  ) {
+    public static final Codec<NodeStyle> CODEC = RecordCodecBuilder.create(i ->
+      i
+        .group(
+          COLOR.optionalFieldOf("accent").forGetter(NodeStyle::accent),
+          FrameSprites.CODEC.optionalFieldOf("frame").forGetter(
+            NodeStyle::frame
+          )
+        )
+        .apply(i, NodeStyle::new)
+    );
+  }
+
   public enum LineStyle implements StringRepresentable {
     ELBOW("elbow"),
-    STRAIGHT("straight");
+    STRAIGHT("straight"),
+    CURVED("curved");
 
     public static final Codec<LineStyle> CODEC = StringRepresentable.fromEnum(
       LineStyle::values

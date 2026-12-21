@@ -48,6 +48,7 @@ public final class TabStyles extends SimpleJsonResourceReloadListener {
         .ifPresent(style -> parsed.put(id, style))
     );
     styles = Map.copyOf(parsed);
+    generation++;
     LOGGER.info("Loaded {} advancement tab styles", styles.size());
   }
 }

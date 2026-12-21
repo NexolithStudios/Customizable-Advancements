@@ -75,6 +75,7 @@ public final class ToastHandler {
         .getTree()
         .get(holder);
       if (node != null) return TabStyles.get(node.root().holder().id()).accent(
+        holder.id(),
         display.getType()
       );
     }
