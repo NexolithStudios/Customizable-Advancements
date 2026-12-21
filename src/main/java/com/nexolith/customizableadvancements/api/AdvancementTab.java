@@ -139,6 +139,19 @@ public final class AdvancementTab {
         lang.put(key + ".title", text[0]);
         if (text[1] != null) lang.put(key + ".description", text[1]);
       });
+            node.criterionNames.forEach((criterion, text) ->
+        out
+          .computeIfAbsent("en_us", l -> new TreeMap<>())
+          .put(key + ".criteria." + criterion, text)
+      );
+      node.criterionTranslations.forEach((locale, names) -> {
+        Map<String, String> lang = out.computeIfAbsent(locale, l ->
+          new TreeMap<>()
+        );
+        names.forEach((criterion, text) ->
+          lang.put(key + ".criteria." + criterion, text)
+        );
+      });
     }
     return out;
   }
@@ -160,6 +173,9 @@ public final class AdvancementTab {
     private int xp;
     private @Nullable Vec2 position;
     private final Map<String, String[]> translations = new LinkedHashMap<>();
+    private final Map<String, String> criterionNames = new LinkedHashMap<>();
+    private final Map<String, Map<String, String>> criterionTranslations =
+      new LinkedHashMap<>();
 
     private Node(String name, @Nullable String parent) {
       this.name = name;
@@ -194,17 +210,10 @@ public final class AdvancementTab {
       String title,
       @Nullable String description
     ) {
-      String code = locale.toLowerCase(Locale.ROOT);
-      if (!code.matches("[a-z]{2,3}_[a-z0-9]{2,4}")) {
-        throw new IllegalArgumentException(
-          "Bad locale '" +
-            locale +
-            "' on '" +
-            name +
-            "', expected a code like ru_ru or pt_br"
-        );
-      }
-      translations.put(code, new String[] { title, description });
+      translations.put(
+        checkLocale(locale),
+        new String[] { title, description }
+      );
       return this;
     }
 
@@ -239,6 +248,39 @@ public final class AdvancementTab {
     public Node criterion(String key, Criterion<?> criterion) {
       criteria.put(key, criterion);
       return this;
+    }
+
+    /** Criterion with an English display name for the details panel. */
+    public Node criterion(
+      String key,
+      Criterion<?> criterion,
+      String displayName
+    ) {
+      criteria.put(key, criterion);
+      criterionNames.put(key, displayName);
+      return this;
+    }
+
+    /** Manual translation of a criterion's display name. */
+    public Node translateCriterion(String locale, String key, String text) {
+      criterionTranslations
+        .computeIfAbsent(checkLocale(locale), l -> new LinkedHashMap<>())
+        .put(key, text);
+      return this;
+    }
+
+    private String checkLocale(String locale) {
+      String code = locale.toLowerCase(Locale.ROOT);
+      if (!code.matches("[a-z]{2,3}_[a-z0-9]{2,4}")) {
+        throw new IllegalArgumentException(
+          "Bad locale '" +
+            locale +
+            "' on '" +
+            name +
+            "', expected a code like ru_ru or pt_br"
+        );
+      }
+      return code;
     }
 
     /** Completes when any criterion is met (default: all). */

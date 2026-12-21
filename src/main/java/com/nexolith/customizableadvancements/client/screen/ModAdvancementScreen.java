@@ -3,6 +3,8 @@ package com.nexolith.customizableadvancements.client.screen;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.nexolith.customizableadvancements.api.TabStyle;
+import com.nexolith.customizableadvancements.client.ClientConfig;
+import com.nexolith.customizableadvancements.client.TabStyles;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -35,7 +37,6 @@ public class ModAdvancementScreen
   extends Screen
   implements ClientAdvancements.Listener
 {
-
   private static final int SIDEBAR_W = 130;
   private static final int DETAILS_W = 160;
   private static final int HEADER_H = 26;
@@ -66,6 +67,7 @@ public class ModAdvancementScreen
   private String query = "";
   private boolean listening;
   private boolean dirty = true;
+  private int styleGeneration = -1;
   private boolean pressed;
   private double dragDistance;
   private double sidebarScroll;
@@ -125,7 +127,10 @@ public class ModAdvancementScreen
   }
 
   private void refreshTabs() {
+    boolean restyled = styleGeneration != TabStyles.generation();
+    styleGeneration = TabStyles.generation();
     tabs.values().forEach(AdvTab::rebuild);
+    if (restyled) tabs.values().forEach(t -> t.centered = false);
     List<AdvTab> list = new ArrayList<>(tabs.values());
     list.sort(Comparator.comparingInt(t -> t.style.order()));
     orderedTabs = list;
@@ -234,6 +239,34 @@ public class ModAdvancementScreen
     return p != null && p.isDone();
   }
 
+  private boolean visible(AdvTab tab, AdvancementNode node) {
+    if (node == tab.root || !ClientConfig.HIDE_COMPLETED.get()) return true;
+    return !doneSubtree(node);
+  }
+
+  private boolean doneSubtree(AdvancementNode node) {
+    if (
+      node.holder().value().display().isPresent() && !done(node)
+    ) return false;
+    for (AdvancementNode child : node.children()) {
+      if (!doneSubtree(child)) return false;
+    }
+    return true;
+  }
+
+  private static String criterionNames(AdvancementNode node, String criterion) {
+    ResourceLocation id = node.holder().id();
+    String key =
+      "advancements." +
+      id.getNamespace() +
+      "." +
+      id.getPath().replace('/', '.') +
+      ".criteria." +
+      criterion;
+    Language lang = Language.getInstance();
+    return lang.has(key) ? lang.getOrDefault(key) : pretty(criterion);
+  }
+
   private boolean matches(AdvancementNode node) {
     if (query.isEmpty()) return true;
     DisplayInfo d = display(node);
@@ -306,7 +339,7 @@ public class ModAdvancementScreen
 
   @Override
   public void render(GuiGraphics g, int mx, int my, float partialTick) {
-    if (dirty) refreshTabs();
+    if (dirty || styleGeneration != TabStyles.generation()) refreshTabs();
 
     super.render(g, mx, my, partialTick);
     renderSidebar(g, mx, my);
@@ -430,7 +463,9 @@ public class ModAdvancementScreen
     for (AdvancementNode node : tab.nodes) {
       AdvancementNode parentNode = node.parent();
       if (
-        parentNode == null || parentNode.holder().value().display().isEmpty()
+        parentNode == null ||
+        parentNode.holder().value().display().isEmpty() ||
+        !visible(tab, node)
       ) continue;
       int color = done(node)
         ? tab.style
@@ -449,6 +484,7 @@ public class ModAdvancementScreen
     double cmy = (my - y0 - tab.panY) / tab.zoom;
 
     for (AdvancementNode node : tab.nodes) {
+      if (!visible(tab, node)) continue;
       int x = nx(tab, node),
         y = ny(tab, node);
       drawNode(g, tab, node, display(node), x, y);
@@ -774,7 +810,8 @@ public class ModAdvancementScreen
         break;
       }
       boolean c = i < completed.size();
-      String name = pretty(
+      String name = criterionNames(
+        node,
         c ? completed.get(i) : remaining.get(i - completed.size())
       );
       g.drawString(

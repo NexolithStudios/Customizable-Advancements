@@ -19,9 +19,14 @@ public final class TabStyles extends SimpleJsonResourceReloadListener {
   private static final Logger LOGGER = LogUtils.getLogger();
 
   private Map<ResourceLocation, TabStyle> styles = Map.of();
+  private static volatile int generation;
 
   private TabStyles() {
     super(new Gson(), "advancement_tabs");
+  }
+
+  public static int generation() {
+    return generation;
   }
 
   public static TabStyle get(ResourceLocation rootAdvancement) {

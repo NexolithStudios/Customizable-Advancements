@@ -1,5 +1,6 @@
 package com.nexolith.customizableadvancements.client.toast;
 
+import com.nexolith.customizableadvancements.client.ClientConfig;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.client.Minecraft;
@@ -7,21 +8,18 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.toasts.Toast;
 import net.minecraft.client.gui.components.toasts.ToastComponent;
-import net.minecraft.locale.Language;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.crafting.RecipeHolder;
 
 public class ModRecipeToast implements Toast {
-  private static final int WIDTH = 200;
-  private static final int HEIGHT = 40;
-  private static final int SWEEP_MS = 600;
   private static final long DISPLAY_MS = 5000L;
   private static final int ACCENT = 0xFF7CFF8A;
 
   private final List<RecipeHolder<?>> recipes = new ArrayList<>();
   private long lastChanged;
   private boolean changed = true;
+  private final boolean compact = ClientConfig.COMPACT_TOASTS.get();
 
   private ModRecipeToast(List<RecipeHolder<?>> recipes) {
     this.recipes.addAll(recipes);
@@ -51,28 +49,13 @@ public class ModRecipeToast implements Toast {
     if (recipes.isEmpty() || mc.level == null) return Visibility.HIDE;
 
     Font font = mc.font;
-    long shownFor = (long) (DISPLAY_MS *
-      toasts.getNotificationDisplayTimeMultiplier());
+    long shownFor = StyledToast.shownFor(toasts, DISPLAY_MS);
     long since = time - lastChanged;
+    int w = width(),
+      h = height();
 
-    // Panel + accent bar + edge lines
-    g.fill(0, 0, WIDTH, HEIGHT, 0xE6101318);
-    g.fill(0, 0, 3, HEIGHT, ACCENT);
-    int faint = (ACCENT & 0x00FFFFFF) | 0x50000000;
-    g.fill(3, 0, WIDTH, 1, faint);
-    g.fill(3, HEIGHT - 1, WIDTH, HEIGHT, faint);
-
-    // Scan sweep whenever new recipes arrive
-    if (since < SWEEP_MS) {
-      int x = (int) (WIDTH * (since / (float) SWEEP_MS));
-      g.fill(
-        Math.max(3, x - 12),
-        1,
-        x,
-        HEIGHT - 1,
-        (ACCENT & 0x00FFFFFF) | 0x40000000
-      );
-    }
+    // Sweep replays whenever new recipes arrive
+    StyledToast.drawFrame(g, w, h, ACCENT, since);
 
     // Cycle through the unlocked recipes
     int index = (int) ((time / Math.max(1L, shownFor / recipes.size())) %
@@ -81,46 +64,54 @@ public class ModRecipeToast implements Toast {
     ItemStack result = recipe.value().getResultItem(mc.level.registryAccess());
     ItemStack station = recipe.value().getToastSymbol();
 
-    g.renderFakeItem(result, 10, 12);
-    g.pose().pushPose();
-    g.pose().translate(4, 4, 200);
-    g.pose().scale(0.5f, 0.5f, 1f);
-    g.renderFakeItem(station, 0, 0);
-    g.pose().popPose();
+    if (compact) {
+      g.renderFakeItem(result, 8, (h - 16) / 2);
+      g.drawString(
+        font,
+        StyledToast.trim(font, result.getHoverName(), w - 36),
+        30,
+        (h - 8) / 2,
+        0xFFFFFFFF,
+        false
+      );
+    } else {
+      g.renderFakeItem(result, 10, 12);
+      g.pose().pushPose();
+      g.pose().translate(4, 4, 200);
+      g.pose().scale(0.5f, 0.5f, 1f);
+      g.renderFakeItem(station, 0, 0);
+      g.pose().popPose();
 
-    Component header =
-      recipes.size() == 1
-        ? Component.translatable("toast.customizable_advancements.recipe")
-        : Component.translatable(
-            "toast.customizable_advancements.recipes",
-            recipes.size()
-          );
-    g.drawString(font, header, 32, 8, ACCENT, false);
-    g.drawString(
-      font,
-      Language.getInstance().getVisualOrder(
-        font.substrByWidth(result.getHoverName(), WIDTH - 40)
-      ),
-      32,
-      21,
-      0xFFFFFFFF,
-      false
-    );
+      Component header =
+        recipes.size() == 1
+          ? Component.translatable("toast.customizable_advancements.recipe")
+          : Component.translatable(
+              "toast.customizable_advancements.recipes",
+              recipes.size()
+            );
+      g.drawString(font, header, 32, 8, ACCENT, false);
+      g.drawString(
+        font,
+        StyledToast.trim(font, result.getHoverName(), w - 40),
+        32,
+        21,
+        0xFFFFFFFF,
+        false
+      );
+    }
 
-    // Shrinking timer bar
-    float left = 1f - Math.min(1f, since / (float) shownFor);
-    g.fill(3, HEIGHT - 3, 3 + (int) ((WIDTH - 3) * left), HEIGHT - 2, ACCENT);
+    StyledToast.drawTimer(g, w, h, ACCENT, since, shownFor);
 
     return since >= shownFor ? Visibility.HIDE : Visibility.SHOW;
   }
 
   @Override
   public int width() {
-    return WIDTH;
+    return compact ? StyledToast.COMPACT_WIDTH : StyledToast.WIDTH;
   }
 
   @Override
   public int height() {
-    return HEIGHT;
+    return compact ? StyledToast.COMPACT_HEIGHT : StyledToast.HEIGHT;
   }
 }
