@@ -144,6 +144,17 @@ public final class AdvancementTab {
           .computeIfAbsent("en_us", l -> new TreeMap<>())
           .put(key + ".criteria." + criterion, text)
       );
+      for (int i = 0; i < node.pages.size(); i++) {
+        out
+          .computeIfAbsent("en_us", l -> new TreeMap<>())
+          .put(key + ".page." + (i + 1), node.pages.get(i));
+      }
+      node.pageTranslations.forEach((locale, texts) -> {
+        Map<String, String> lang = out.computeIfAbsent(locale, l ->
+          new TreeMap<>()
+        );
+        texts.forEach((page, text) -> lang.put(key + ".page." + page, text));
+      });
       node.criterionTranslations.forEach((locale, names) -> {
         Map<String, String> lang = out.computeIfAbsent(locale, l ->
           new TreeMap<>()
@@ -152,6 +163,26 @@ public final class AdvancementTab {
           lang.put(key + ".criteria." + criterion, text)
         );
       });
+    }
+    return out;
+  }
+
+  /** advancement id -> lore pages, for every advancement in this tab that has any. */
+  public Map<ResourceLocation, List<Component>> pages() {
+    Map<ResourceLocation, List<Component>> out = new LinkedHashMap<>();
+    for (Node node : nodes) {
+      if (node.pages.isEmpty()) continue;
+      String key = langKey(node.name);
+      List<Component> list = new ArrayList<>();
+      for (int i = 0; i < node.pages.size(); i++) {
+        list.add(
+          Component.translatableWithFallback(
+            key + ".page." + (i + 1),
+            node.pages.get(i)
+          )
+        );
+      }
+      out.put(nodeId(node.name), List.copyOf(list));
     }
     return out;
   }
@@ -174,6 +205,9 @@ public final class AdvancementTab {
     private @Nullable Vec2 position;
     private Optional<Integer> accent = Optional.empty();
     private Optional<TabStyle.FrameSprites> frame = Optional.empty();
+    private final List<String> pages = new ArrayList<>();
+    private final Map<String, Map<Integer, String>> pageTranslations =
+      new LinkedHashMap<>();
     private final Map<String, String[]> translations = new LinkedHashMap<>();
     private final Map<String, String> criterionNames = new LinkedHashMap<>();
     private final Map<String, Map<String, String>> criterionTranslations =
@@ -203,6 +237,19 @@ public final class AdvancementTab {
 
     public Node description(String description) {
       this.description = description;
+      return this;
+    }
+
+    /** Adds a lore page (English), read from teh details panel's Lore button. */
+    public Node page(String text) {
+      pages.add(text);
+      return this;
+    }
+
+    public Node translatePage(String locale, int page, String text) {
+      pageTranslations
+        .computeIfAbsent(checkLocale(locale), l -> new LinkedHashMap<>())
+        .put(page, text);
       return this;
     }
 

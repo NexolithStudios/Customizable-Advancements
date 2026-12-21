@@ -5,6 +5,7 @@ import com.google.gson.JsonObject;
 import com.mojang.serialization.JsonOps;
 import com.nexolith.customizableadvancements.api.AdvancementTab;
 import com.nexolith.customizableadvancements.api.TabStyle;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -15,6 +16,7 @@ import net.minecraft.data.CachedOutput;
 import net.minecraft.data.DataGenerator;
 import net.minecraft.data.DataProvider;
 import net.minecraft.data.PackOutput;
+import net.minecraft.network.chat.ComponentSerialization;
 import net.minecraft.resources.ResourceLocation;
 import net.neoforged.neoforge.common.data.AdvancementProvider;
 import net.neoforged.neoforge.data.event.GatherDataEvent;
@@ -52,6 +54,10 @@ public final class AdvancementTabs {
     generator.addProvider(
       event.includeClient(),
       new LangProvider(output, lookup, modId, tabs)
+    );
+    generator.addProvider(
+      event.includeClient(),
+      new PagesProvider(output, lookup, modId, tabs)
     );
   }
 
@@ -148,6 +154,47 @@ public final class AdvancementTabs {
     @Override
     public String getName() {
       return "Advancement translations: " + modId;
+    }
+  }
+
+  /** Writes assets/<ns>/advancement_pages/<tab>/<name>.json for advancements with lore pages. */
+  private record PagesProvider(
+    PackOutput output,
+    CompletableFuture<HolderLookup.Provider> lookup,
+    String modId,
+    Function<HolderLookup.Provider, List<AdvancementTab>> tabs
+  ) implements DataProvider {
+    @Override
+    public CompletableFuture<?> run(CachedOutput cache) {
+      PackOutput.PathProvider paths = output.createPathProvider(
+        PackOutput.Target.RESOURCE_PACK,
+        "advancement_pages"
+      );
+      return lookup.thenCompose(registries -> {
+        List<CompletableFuture<?>> writes = new ArrayList<>();
+        for (AdvancementTab tab : tabs.apply(registries)) {
+          tab
+            .pages()
+            .forEach((id, pages) -> {
+              JsonObject json = new JsonObject();
+              json.add(
+                "pages",
+                ComponentSerialization.CODEC.listOf()
+                  .encodeStart(JsonOps.INSTANCE, pages)
+                  .getOrThrow()
+              );
+              writes.add(DataProvider.saveStable(cache, json, paths.json(id)));
+            });
+        }
+        return CompletableFuture.allOf(
+          writes.toArray(CompletableFuture[]::new)
+        );
+      });
+    }
+
+    @Override
+    public String getName() {
+      return "Advancement lore pages: " + modId;
     }
   }
 

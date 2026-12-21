@@ -7,6 +7,8 @@
   "toast.customizable_advancements.challenge": "CHALLENGE COMPLETE",
   "toast.customizable_advancements.recipe": "RECIPE UNLOCKED",
   "toast.customizable_advancements.recipes": "%s RECIPES UNLOCKED",
+  "toast.customizable_advancements.tracker_full": "TRACKER FULL",
+  "toast.customizable_advancements.tracker_full.desc": "Unpin one first (max %s)",
 
   "advancement.customizable_advancements.type.task": "TASK",
   "advancement.customizable_advancements.type.goal": "GOAL",
@@ -14,6 +16,9 @@
   "advancement.customizable_advancements.complete": "Complete",
   "advancement.customizable_advancements.incomplete": "In progress",
   "advancement.customizable_advancements.criteria": "Criteria",
+  "advancement.customizable_advancements.pin": "Pin",
+  "advancement.customizable_advancements.unpin": "Unpin",
+  "advancement.customizable_advancements.lore": "Lore",
 
   "customizable_advancements.configuration.title": "Customizable Advancements",
   "customizable_advancements.configuration.toasts": "Toasts",
@@ -23,5 +28,8 @@
   "customizable_advancements.configuration.compactToasts": "Compact toasts",
   "customizable_advancements.configuration.durationMultiplier": "Toast duration",
   "customizable_advancements.configuration.screen": "Advancement screen",
-  "customizable_advancements.configuration.hideCompleted": "Hide completed"
+  "customizable_advancements.configuration.hideCompleted": "Hide completed",
+  "customizable_advancements.configuration.tracker": "Tracker",
+  "customizable_advancements.configuration.showTracker": "Show pined tracker",
+  "customizable_advancements.configuration.trackerSide": "Tracker side"
 }

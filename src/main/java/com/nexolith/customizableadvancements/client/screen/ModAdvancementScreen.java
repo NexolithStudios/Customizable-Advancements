@@ -3,8 +3,13 @@ package com.nexolith.customizableadvancements.client.screen;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.nexolith.customizableadvancements.api.TabStyle;
+import com.nexolith.customizableadvancements.api.client.CustomToasts;
+import com.nexolith.customizableadvancements.api.client.event.AdvancementScreenEvent;
+import com.nexolith.customizableadvancements.client.AdvancementPages;
 import com.nexolith.customizableadvancements.client.ClientConfig;
+import com.nexolith.customizableadvancements.client.CriterionNames;
 import com.nexolith.customizableadvancements.client.TabStyles;
+import com.nexolith.customizableadvancements.client.hud.Pins;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -27,20 +32,24 @@ import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.multiplayer.ClientAdvancements;
 import net.minecraft.client.multiplayer.ClientPacketListener;
+import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.locale.Language;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.game.ServerboundSeenAdvancementsPacket;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.sounds.SoundEvents;
 import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.util.Mth;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.phys.Vec2;
+import net.neoforged.neoforge.common.NeoForge;
 import org.jetbrains.annotations.Nullable;
 
 public class ModAdvancementScreen
   extends Screen
   implements ClientAdvancements.Listener
 {
-
   private static final int SIDEBAR_W = 130;
   private static final int DETAILS_W = 160;
   private static final int HEADER_H = 26;
@@ -82,6 +91,16 @@ public class ModAdvancementScreen
   private double sidebarScroll;
   private List<Row> rows = List.of();
   private boolean rowsDirty = true;
+  private int lastWidth = -1;
+  private int lastHeight = -1;
+  private @Nullable Rect pinButton;
+  private @Nullable Rect loreButton;
+
+  private record Rect(int x0, int y0, int x1, int y1) {
+    boolean contains(double x, double y) {
+      return x >= x0 && x < x1 && y >= y0 && y < y1;
+    }
+  }
 
   private record Row(
     int y,
@@ -123,7 +142,11 @@ public class ModAdvancementScreen
     });
     addRenderableWidget(search);
 
-    tabs.values().forEach(t -> t.centered = false);
+    if (width != lastWidth || height != lastHeight) {
+      tabs.values().forEach(t -> t.centered = false);
+      lastWidth = width;
+      lastHeight = height;
+    }
     if (selected == null && !orderedTabs.isEmpty()) select(orderedTabs.get(0));
   }
 
@@ -281,19 +304,6 @@ public class ModAdvancementScreen
     return true;
   }
 
-  private static String criterionNames(AdvancementNode node, String criterion) {
-    ResourceLocation id = node.holder().id();
-    String key =
-      "advancements." +
-      id.getNamespace() +
-      "." +
-      id.getPath().replace('/', '.') +
-      ".criteria." +
-      criterion;
-    Language lang = Language.getInstance();
-    return lang.has(key) ? lang.getOrDefault(key) : pretty(criterion);
-  }
-
   private boolean matches(AdvancementNode node) {
     if (query.isEmpty()) return true;
     DisplayInfo d = display(node);
@@ -314,16 +324,6 @@ public class ModAdvancementScreen
     return Language.getInstance().getVisualOrder(
       font.substrByWidth(text, width)
     );
-  }
-
-  private static String pretty(String criterion) {
-    String s = criterion.contains(":")
-      ? criterion.substring(criterion.indexOf(':') + 1)
-      : criterion;
-    s = s.replace('/', ' ').replace('_', ' ');
-    return s.isEmpty()
-      ? s
-      : Character.toUpperCase(s.charAt(0)) + s.substring(1);
   }
 
   private void center(AdvTab tab) {
@@ -387,7 +387,9 @@ public class ModAdvancementScreen
     if (!selected.centered) center(selected);
     renderCanvas(g, mx, my);
     renderHeader(g);
-    if (focused != null) renderDetails(g);
+    pinButton = null;
+    loreButton = null;
+    if (focused != null) renderDetails(g, mx, my);
     if (hovered != null && !pressed) renderNodeTooltip(g, hovered, mx, my);
   }
 
@@ -888,6 +890,12 @@ public class ModAdvancementScreen
     }
 
     g.renderFakeItem(d.getIcon(), x + 4, y + 4);
+    if (Pins.isPinned(node.holder().id())) {
+      g.pose().pushPose();
+      g.pose().translate(0, 0, 200);
+      g.fill(x + NODE - 6, y + 2, x + NODE - 2, y + 6, TEXT);
+      g.pose().popPose();
+    }
     if (node == focused) g.renderOutline(
       x - 4,
       y - 4,
@@ -987,7 +995,7 @@ public class ModAdvancementScreen
     g.renderTooltip(font, lines, mx, my);
   }
 
-  private void renderDetails(GuiGraphics g) {
+  private void renderDetails(GuiGraphics g, int mx, int my) {
     AdvancementNode node = focused;
     DisplayInfo d = display(node);
     int x0 = width - DETAILS_W,
@@ -1046,6 +1054,37 @@ public class ModAdvancementScreen
     g.fill(x, y, x + w, y + 3, EDGE);
     g.fill(x, y, x + Math.round(w * pct), y + 3, accent);
     y += 12;
+
+    pinButton = drawButton(
+      g,
+      x,
+      y,
+      Component.translatable(
+        Pins.isPinned(node.holder().id())
+          ? "advancement.customizable_advancements.unpin"
+          : "advancement.customizable_advancements.pin"
+      ),
+      accent,
+      mx,
+      my
+    );
+    if (!AdvancementPages.get(node.holder().id()).isEmpty()) loreButton =
+      drawButton(
+        g,
+        pinButton.x1() + 4,
+        y,
+        Component.translatable("advancement.customizable_advancements.lore"),
+        accent,
+        mx,
+        my
+      );
+    y += 20;
+
+    // Other mods' details
+    y = NeoForge.EVENT_BUS.post(
+      new AdvancementScreenEvent.RenderDetails(this, node, g, x, y, w, mx, my)
+    ).getY();
+
     if (p == null) return;
 
     g.drawString(
@@ -1078,7 +1117,7 @@ public class ModAdvancementScreen
         break;
       }
       boolean c = i < completed.size();
-      String name = criterionNames(
+      String name = CriterionNames.get(
         node,
         c ? completed.get(i) : remaining.get(i - completed.size())
       );
@@ -1095,12 +1134,86 @@ public class ModAdvancementScreen
     }
   }
 
+  private Rect drawButton(
+    GuiGraphics g,
+    int x,
+    int y,
+    Component label,
+    int accent,
+    int mx,
+    int my
+  ) {
+    Rect r = new Rect(x, y, x + font.width(label) + 10, y + 14);
+    boolean hover = r.contains(mx, my);
+    g.fill(
+      r.x0(),
+      r.y0(),
+      r.x1(),
+      r.y1(),
+      (accent & 0x00FFFFFF) | (hover ? 0x55000000 : 0x22000000)
+    );
+    g.renderOutline(r.x0(), r.y0(), r.x1() - r.x0(), r.y1() - r.y0(), accent);
+    g.drawString(font, label, x + 5, y + 3, TEXT, false);
+    return r;
+  }
+
+  private void togglePin(AdvancementNode node) {
+    playClick();
+    if (!Pins.toggle(node.holder().id())) CustomToasts.show(
+      new ItemStack(Items.BARRIER),
+      Component.translatable("toast.customizable_advancements.tracker_full"),
+      Component.translatable(
+        "toast.customizable_advancements.tracker_full.desc",
+        Pins.MAX
+      ),
+      0xFFFF5555
+    );
+  }
+
+  private void openLore(AdvancementNode node) {
+    playClick();
+    DisplayInfo d = display(node);
+    minecraft.setScreen(
+      new LoreScreen(
+        this,
+        d.getTitle(),
+        AdvancementPages.get(node.holder().id()),
+        selected.style.accent(node.holder().id(), d.getType())
+      )
+    );
+  }
+
+  private void playClick() {
+    minecraft
+      .getSoundManager()
+      .play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1f));
+  }
+
   // ---------- input ----------
 
   @Override
   public boolean mouseClicked(double mx, double my, int button) {
     if (super.mouseClicked(mx, my, button)) return true;
     setFocused(null);
+
+    if (focused != null && mx >= width - DETAILS_W) {
+      if (pinButton != null && pinButton.contains(mx, my)) {
+        togglePin(focused);
+      } else if (loreButton != null && loreButton.contains(mx, my)) {
+        openLore(focused);
+      } else {
+        NeoForge.EVENT_BUS.post(
+          new AdvancementScreenEvent.DetailsClicked(
+            this,
+            focused,
+            mx,
+            my,
+            button
+          )
+        );
+      }
+      return true;
+    }
 
     if (mx < SIDEBAR_W && my >= TABS_Y) {
       double ry = my - TABS_Y + sidebarScroll;
