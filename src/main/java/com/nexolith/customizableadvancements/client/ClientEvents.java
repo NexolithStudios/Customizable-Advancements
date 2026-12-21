@@ -19,6 +19,7 @@ public final class ClientEvents {
     RegisterClientReloadListenersEvent event
   ) {
     event.registerReloadListener(TabStyles.INSTANCE);
+    event.registerReloadListener(AdvancementPages.INSTANCE);
   }
 
   @SubscribeEvent

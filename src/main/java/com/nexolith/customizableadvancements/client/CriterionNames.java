@@ -14,7 +14,7 @@ public final class CriterionNames {
       id.getNamespace() +
       "." +
       id.getPath().replace('/', '.') +
-      ".criterion." +
+      ".criteria." +
       criterion;
     Language lang = Language.getInstance();
     return lang.has(key) ? lang.getOrDefault(key) : pretty(criterion);

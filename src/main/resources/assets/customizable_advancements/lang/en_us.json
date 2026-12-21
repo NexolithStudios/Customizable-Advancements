@@ -30,6 +30,6 @@
   "customizable_advancements.configuration.screen": "Advancement screen",
   "customizable_advancements.configuration.hideCompleted": "Hide completed",
   "customizable_advancements.configuration.tracker": "Tracker",
-  "customizable_advancements.configuration.showTracker": "Show pined tracker",
+  "customizable_advancements.configuration.showTracker": "Show pinned tracker",
   "customizable_advancements.configuration.trackerSide": "Tracker side"
 }

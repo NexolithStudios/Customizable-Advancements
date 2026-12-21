@@ -240,7 +240,7 @@ public final class AdvancementTab {
       return this;
     }
 
-    /** Adds a lore page (English), read from teh details panel's Lore button. */
+    /** Adds a lore page (English), read from the details panel's Lore button. */
     public Node page(String text) {
       pages.add(text);
       return this;
