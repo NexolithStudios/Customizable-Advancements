@@ -16,12 +16,18 @@ public final class ClientConfig {
   public static final ModConfigSpec.BooleanValue COMPACT_TOASTS;
   public static final ModConfigSpec.BooleanValue TOAST_DESCRIPTIONS;
   public static final ModConfigSpec.DoubleValue TOAST_DURATION;
+  public static final ModConfigSpec.EnumValue<
+    ProgressToastMode
+  > PROGRESS_TOASTS;
 
   public static final ModConfigSpec.BooleanValue HIDE_COMPLETED;
   public static final ModConfigSpec.BooleanValue SMOOTH_CAMERA;
   public static final ModConfigSpec.BooleanValue SHOW_MINIMAP;
   public static final ModConfigSpec.BooleanValue REMEMBER_VIEW;
   public static final ModConfigSpec.IntValue HIGHLIGHT_RECENT_MINUTES;
+  public static final ModConfigSpec.BooleanValue NEW_BADGES;
+  public static final ModConfigSpec.BooleanValue CELEBRATE;
+  public static final ModConfigSpec.BooleanValue LAYOUT_EDITOR;
 
   public static final ModConfigSpec.BooleanValue SHOW_TRACKER;
   public static final ModConfigSpec.EnumValue<TrackerSide> TRACKER_SIDE;
@@ -29,6 +35,12 @@ public final class ClientConfig {
   public static final ModConfigSpec.DoubleValue TRACKER_SCALE;
   public static final ModConfigSpec.IntValue MAX_PINS;
   public static final ModConfigSpec.IntValue TRACKER_CRITERIA;
+
+  public enum ProgressToastMode {
+    OFF,
+    PINNED,
+    ALL,
+  }
 
   public enum TrackerSide {
     LEFT,
@@ -57,6 +69,11 @@ public final class ClientConfig {
     TOAST_DURATION = b
       .comment("Multiplier for how long toasts stay on screen")
       .defineInRange("durationMultiplier", 1.0, 0.25, 4.0);
+    PROGRESS_TOASTS = b
+      .comment(
+        "Small toasts when an advancement's criteria progress: OFF, PINNED (pinned only) or ALL"
+      )
+      .defineEnum("progressToasts", ProgressToastMode.PINNED);
     b.pop();
 
     b.push("screen");
@@ -79,6 +96,19 @@ public final class ClientConfig {
         "Highlight advancements completed in the last N minutes (0 = off)"
       )
       .defineInRange("highlightRecentMinutes", 10, 0, 1440);
+    NEW_BADGES = b
+      .comment(
+        "Mark advancements completed since you last viewed their tab as new"
+      )
+      .define("newBadges", true);
+    CELEBRATE = b
+      .comment("Play a small burst on newly completed advancements")
+      .define("celebrate", true);
+    LAYOUT_EDITOR = b
+      .comment(
+        "Show the Edit layout button: drag advancements around and export their positions (for pack and mod makers)"
+      )
+      .define("layoutEditor", false);
     b.pop();
 
     b.push("tracker");

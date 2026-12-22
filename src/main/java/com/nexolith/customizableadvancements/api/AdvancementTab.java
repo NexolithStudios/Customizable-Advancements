@@ -504,6 +504,7 @@ public final class AdvancementTab {
     private Optional<Integer> lineDoneColor = Optional.empty();
     private int lineWidth = TabStyle.DEFAULT.lineWidth();
     private TabStyle.LineStyle lineStyle = TabStyle.LineStyle.ELBOW;
+    private TabStyle.TreeLayout layout = TabStyle.TreeLayout.VANILLA;
     private final Map<String, Integer> accents = new LinkedHashMap<>();
     private final Map<String, TabStyle.FrameSprites> frames =
       new LinkedHashMap<>();
@@ -564,6 +565,12 @@ public final class AdvancementTab {
         "lineWidth must be 1-6, got " + width + " in tab " + id
       );
       this.lineWidth = width;
+      return this;
+    }
+
+    /** How the tree is arranged: VANILLA (rightward), VERTICAL (downward) or RADIAL. */
+    public Builder layout(TabStyle.TreeLayout layout) {
+      this.layout = layout;
       return this;
     }
 
@@ -716,7 +723,8 @@ public final class AdvancementTab {
         new TabStyle.ToastStyle(
           Map.copyOf(toastHeaders),
           Map.copyOf(toastSounds)
-        )
+        ),
+        layout
       );
       return new AdvancementTab(id, background, style, List.copyOf(nodes));
     }

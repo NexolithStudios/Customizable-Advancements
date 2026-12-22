@@ -30,5 +30,19 @@ public final class AdvancementScreens {
     });
   }
 
+  /** Opens the advancement screen on its Overview page. */
+  public static void openOverview() {
+    Minecraft mc = Minecraft.getInstance();
+    mc.execute(() -> {
+      if (mc.player == null) return;
+      ModAdvancementScreen screen = new ModAdvancementScreen(
+        mc.player.connection.getAdvancements(),
+        mc.screen
+      );
+      screen.showOverviewOnOpen();
+      mc.setScreen(screen);
+    });
+  }
+
   private AdvancementScreens() {}
 }

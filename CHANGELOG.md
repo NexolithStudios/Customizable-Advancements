@@ -1,5 +1,47 @@
 # Changelog
 
+## 3.0.0
+
+### Overview and new badges
+
+- New **Overview** page at the top of the sidebar: overall progress with task, goal and
+  challenge counts, recently completed advancements, the ones that are almost done, and every
+  tab's progress. Click anything to jump to it. `AdvancementScreens.openOverview()` opens the
+  screen there.
+- Advancements completed since you last viewed their tab are marked new: `+N` badges on tabs
+  and groups in the sidebar, NEW tags in the Overview and a pulse in the tree
+  (`screen.newBadges`). Seen times are saved per world in
+  `config/customizable_advancements_seen.json`; in a world you join for the first time,
+  whatever is already done counts as seen.
+- Opening a tab with new advancements, or completing one while you look at its tab, plays a
+  short burst and chime (`screen.celebrate`).
+
+### Layouts
+
+- Tabs can use another layout: `vanilla` (grows right), `vertical` (grows down) or `radial`
+  (root in the middle, rings around it). Set `"layout"` in a tab style or `.layout(...)` in
+  the builder. Connectors follow the layout; radial tabs always use straight lines.
+- In-game layout editor (`screen.layoutEditor`, off by default): **Edit layout**, drag
+  advancements (half-cell snapping, `Shift` for tenths), **Reset**, and **Export** the
+  positions as tab-style JSON to `customizable_advancements/exports/` and the clipboard.
+
+### Search and progress
+
+- Search filters: `is:done`, `is:todo`, `is:started`, `is:pinned`, `is:new`, `type:task`,
+  `type:goal`, `type:challenge`, `tab:<name>` and `id:<text>`. `-` in front excludes,
+  `"quotes"` match a phrase, and filters match by their start (`is:d`). Hover over the search
+  box for help.
+- Search words also match criterion names now, not just titles and descriptions.
+- Progress toasts: a small toast with a progress bar when an advancement gets closer without
+  finishing; more progress updates the same toast. `toasts.progressToasts`: `OFF`, `PINNED`
+  (default) or `ALL`.
+
+### Upgrading
+
+- `TabStyle` has a new last component, `layout`. Code that calls the record's constructor
+  directly has to pass one (`TabStyle.TreeLayout.VANILLA` keeps the old behavior). JSON styles
+  and the builder need no changes.
+
 ## 2.0.0
 
 ### Screen

@@ -8,9 +8,11 @@ import com.nexolith.customizableadvancements.api.client.event.AdvancementScreenE
 import com.nexolith.customizableadvancements.client.AdvancementPages;
 import com.nexolith.customizableadvancements.client.ClientConfig;
 import com.nexolith.customizableadvancements.client.CriterionNames;
+import com.nexolith.customizableadvancements.client.SeenTracker;
 import com.nexolith.customizableadvancements.client.TabStyles;
 import com.nexolith.customizableadvancements.client.hud.Pins;
 import com.nexolith.customizableadvancements.client.render.LineRenderer;
+import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
@@ -36,6 +38,7 @@ import net.minecraft.advancements.CriterionProgress;
 import net.minecraft.advancements.DisplayInfo;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.multiplayer.ClientAdvancements;
 import net.minecraft.client.multiplayer.ClientPacketListener;
@@ -76,6 +79,10 @@ public class ModAdvancementScreen
   private static final int MINIMAP_W = 110;
   private static final int MINIMAP_H = 80;
   private static final int PAN_STEP = 48;
+  private static final int OVERVIEW_H = 20;
+  private static final long BURST_MS = 900L;
+  private static final int MAX_BURSTS = 12;
+  private static final int NEW_COLOR = 0xFFFFD24A;
 
   /** Collapsed sidebar groups, kept while the game runs. */
   private static final Set<String> COLLAPSED = new HashSet<>();
@@ -135,7 +142,37 @@ public class ModAdvancementScreen
   private @Nullable Rect zoomInButton;
   private @Nullable Rect fitButton;
   private @Nullable Rect hideDoneButton;
+  private @Nullable Rect editButton;
+  private @Nullable Rect exportButton;
+  private @Nullable Rect resetButton;
+  private @Nullable Rect doneEditingButton;
   private @Nullable Minimap minimap;
+
+  private boolean overview;
+  private boolean overviewOnOpen;
+  private final OverviewPanel overviewPanel = new OverviewPanel(
+    new OverviewHost()
+  );
+  private SearchQuery searchQuery = SearchQuery.EMPTY;
+  private final Map<AdvancementNode, Boolean> matchCache = new HashMap<>();
+  /** Completion time per advancement until its progress changes (empty: not done). */
+  private final Map<AdvancementNode, Optional<Instant>> completedCache =
+    new HashMap<>();
+  /** Sidebar badge count per tab until progress or the seen state changes. */
+  private final Map<AdvTab, Integer> unseenCache = new HashMap<>();
+  /** When each tab was last viewed (cached from SeenTracker). */
+  private final Map<ResourceLocation, Long> seenAt = new HashMap<>();
+  /** When each tab visited during this screen was last viewed before that visit. */
+  private final Map<ResourceLocation, Long> visitBaseline = new HashMap<>();
+  private @Nullable AdvTab visitedTab;
+  private final List<Burst> bursts = new ArrayList<>();
+  private boolean editing;
+  private @Nullable AdvancementNode draggingNode;
+  private double dragOffsetX;
+  private double dragOffsetY;
+
+  /** An unlock animation on one node, starting at start (it may be in the future). */
+  private record Burst(AdvancementNode node, long start) {}
 
   private record Rect(int x0, int y0, int x1, int y1) {
     boolean contains(double x, double y) {
@@ -143,13 +180,25 @@ public class ModAdvancementScreen
     }
   }
 
+  /** A sidebar row: the Overview, a tab (group set if inside one), a group header, or a search result. */
   private record Row(
     int y,
     int h,
     @Nullable AdvTab tab,
     @Nullable String group,
-    @Nullable AdvancementNode result
-  ) {}
+    @Nullable AdvancementNode result,
+    boolean overview
+  ) {
+    Row(
+      int y,
+      int h,
+      @Nullable AdvTab tab,
+      @Nullable String group,
+      @Nullable AdvancementNode result
+    ) {
+      this(y, h, tab, group, result, false);
+    }
+  }
 
   private record View(double panX, double panY, float zoom) {}
 
@@ -213,11 +262,21 @@ public class ModAdvancementScreen
     );
     search = new EditBox(font, 8, 7, SIDEBAR_W - 16, 14, hint);
     search.setHint(hint.copy().withStyle(ChatFormatting.DARK_GRAY));
+    search.setTooltip(
+      Tooltip.create(
+        Component.translatable(
+          "screen.customizable_advancements.advancements.search.help"
+        )
+      )
+    );
+    search.setTooltipDelay(Duration.ofMillis(700));
     search.setValue(query);
     search.setResponder(s -> {
       query = s.toLowerCase(Locale.ROOT);
+      searchQuery = SearchQuery.parse(s);
       sidebarScroll = 0;
       rowsDirty = true;
+      matchCache.clear();
     });
     addRenderableWidget(search);
 
@@ -235,10 +294,20 @@ public class ModAdvancementScreen
       openOn(pendingFocus);
       pendingFocus = null;
     }
+    if (overviewOnOpen) {
+      overviewOnOpen = false;
+      openOverview();
+    }
+  }
+
+  /** Opens on the Overview page instead of a tab; call before the screen is shown. */
+  public void showOverviewOnOpen() {
+    overviewOnOpen = true;
   }
 
   @Override
   public void removed() {
+    if (!overview && visitedTab != null) markSeen(visitedTab);
     saveViews();
     advancements.setListener(null);
     listening = false;
@@ -255,8 +324,10 @@ public class ModAdvancementScreen
 
   private void select(AdvTab tab) {
     selected = tab;
+    overview = false;
     focused = null;
     hovered = null;
+    draggingNode = null;
     advancements.setSelectedTab(tab.root.holder(), true);
   }
 
@@ -270,6 +341,8 @@ public class ModAdvancementScreen
     orderedTabs = list;
     dirty = false;
     rowsDirty = true;
+    completedCache.clear();
+    invalidateDerived();
     if (
       focused != null && (selected == null || !selected.nodes.contains(focused))
     ) focused = null;
@@ -355,7 +428,19 @@ public class ModAdvancementScreen
     AdvancementNode node,
     AdvancementProgress p
   ) {
+    boolean wasDone = done(node);
     progress.put(node.holder(), p);
+    completedCache.remove(node);
+    invalidateDerived();
+    // Completed while looking at its tab (not during the replay when the screen opens)
+    if (
+      replayed == null &&
+      !wasDone &&
+      p.isDone() &&
+      !overview &&
+      selected != null &&
+      node.root() == selected.root
+    ) celebrate(List.of(node));
   }
 
   @Override
@@ -405,10 +490,7 @@ public class ModAdvancementScreen
 
   /** Grid position: the style's manual override, else vanilla's automatic layout. */
   private static Vec2 grid(AdvTab tab, AdvancementNode node) {
-    Vec2 manual = tab.style.positions().get(node.holder().id());
-    if (manual != null) return manual;
-    DisplayInfo d = display(node);
-    return new Vec2(d.getX(), d.getY());
+    return tab.grid(node);
   }
 
   private static int nx(AdvTab tab, AdvancementNode node) {
@@ -426,6 +508,13 @@ public class ModAdvancementScreen
 
   /** When the advancement was completed: its last criterion's date. */
   private @Nullable Instant completedAt(AdvancementNode node) {
+    return completedCache
+      .computeIfAbsent(node, n -> Optional.ofNullable(findCompletedAt(n)))
+      .orElse(null);
+  }
+
+  /** When the last criterion was obtained, for a completed advancement. */
+  private @Nullable Instant findCompletedAt(AdvancementNode node) {
     AdvancementProgress p = progress.get(node.holder());
     if (p == null || !p.isDone()) return null;
     Instant latest = null;
@@ -468,12 +557,136 @@ public class ModAdvancementScreen
   }
 
   private boolean matches(AdvancementNode node) {
-    if (query.isEmpty()) return true;
-    DisplayInfo d = display(node);
-    return (
-      d.getTitle().getString().toLowerCase(Locale.ROOT).contains(query) ||
-      d.getDescription().getString().toLowerCase(Locale.ROOT).contains(query)
+    if (searchQuery.isEmpty()) return true;
+    return matchCache.computeIfAbsent(node, n ->
+      searchQuery.matches(n, searchContext)
     );
+  }
+
+  /** Progress, pins or the seen state changed: drop what was computed from them. */
+  private void invalidateDerived() {
+    matchCache.clear();
+    unseenCache.clear();
+    overviewPanel.invalidate();
+    if (!searchQuery.isEmpty()) rowsDirty = true;
+  }
+
+  private final SearchQuery.Context searchContext = new SearchQuery.Context() {
+    @Override
+    public boolean done(AdvancementNode node) {
+      return ModAdvancementScreen.this.done(node);
+    }
+
+    @Override
+    public boolean started(AdvancementNode node) {
+      AdvancementProgress p = progress.get(node.holder());
+      return p != null && !p.isDone() && p.hasProgress();
+    }
+
+    @Override
+    public boolean pinned(AdvancementNode node) {
+      return Pins.isPinned(node.holder().id());
+    }
+
+    @Override
+    public boolean isNew(AdvancementNode node) {
+      AdvTab tab = tabs.get(node.root().holder());
+      return tab != null && completedSinceVisit(tab, node);
+    }
+
+    @Override
+    public String tabText(AdvancementNode node) {
+      AdvTab tab = tabs.get(node.root().holder());
+      if (tab == null) return "";
+      return (
+        display(tab.root).getTitle().getString() +
+        " " +
+        tab.root.holder().id()
+      ).toLowerCase(Locale.ROOT);
+    }
+  };
+
+  // ---------- new since last viewed ----------
+
+  private long seen(AdvTab tab) {
+    return seenAt.computeIfAbsent(
+      tab.root.holder().id(),
+      SeenTracker::lastSeen
+    );
+  }
+
+  private void markSeen(AdvTab tab) {
+    ResourceLocation id = tab.root.holder().id();
+    SeenTracker.markSeen(id);
+    seenAt.put(id, System.currentTimeMillis());
+    invalidateDerived();
+  }
+
+  /** Shown as new: see completedSinceVisit (off with the newBadges setting). */
+  private boolean isNew(AdvTab tab, AdvancementNode node) {
+    return ClientConfig.NEW_BADGES.get() && completedSinceVisit(tab, node);
+  }
+
+  /** Completed since the tab was last viewed before this screen opened (or ever, if not visited). */
+  private boolean completedSinceVisit(AdvTab tab, AdvancementNode node) {
+    Instant at = completedAt(node);
+    if (at == null) return false;
+    Long baseline = visitBaseline.get(tab.root.holder().id());
+    return at.toEpochMilli() > (baseline != null ? baseline : seen(tab));
+  }
+
+  /** Badge count: completed since the tab was last viewed; 0 for the tab on screen. */
+  private int unseenCount(AdvTab tab) {
+    if (!ClientConfig.NEW_BADGES.get()) return 0;
+    if (!overview && tab == visitedTab) return 0;
+    return unseenCache.computeIfAbsent(tab, t -> {
+      long since = seen(t);
+      int count = 0;
+      for (AdvancementNode node : t.nodes) {
+        Instant at = completedAt(node);
+        if (at != null && at.toEpochMilli() > since) count++;
+      }
+      return count;
+    });
+  }
+
+  /** The player is looking at this tab: celebrate what's new in it and mark it seen. */
+  private void visit(AdvTab tab) {
+    // Leaving a tab marks it seen, so what completed while it was on screen isn't new later
+    if (visitedTab != null && visitedTab != tab) markSeen(visitedTab);
+    visitedTab = tab;
+    long before = seen(tab);
+    visitBaseline.putIfAbsent(tab.root.holder().id(), before);
+    List<AdvancementNode> fresh = new ArrayList<>();
+    for (AdvancementNode node : tab.nodes) {
+      Instant at = completedAt(node);
+      if (at != null && at.toEpochMilli() > before) fresh.add(node);
+    }
+    markSeen(tab);
+    celebrate(fresh);
+  }
+
+  private void celebrate(List<AdvancementNode> nodes) {
+    if (nodes.isEmpty() || !ClientConfig.CELEBRATE.get()) return;
+    long now = Util.getMillis();
+    for (int i = 0; i < Math.min(nodes.size(), MAX_BURSTS); i++) {
+      bursts.add(new Burst(nodes.get(i), now + i * 90L));
+    }
+    minecraft
+      .getSoundManager()
+      .play(
+        SimpleSoundInstance.forUI(SoundEvents.AMETHYST_BLOCK_CHIME, 1.4f, 0.8f)
+      );
+  }
+
+  private void openOverview() {
+    if (!overview && visitedTab != null) markSeen(visitedTab);
+    overview = true;
+    visitedTab = null;
+    focused = null;
+    hovered = null;
+    editing = false;
+    draggingNode = null;
   }
 
   private static int darkTint(int color) {
@@ -578,6 +791,9 @@ public class ModAdvancementScreen
     float dt = Mth.clamp((now - lastFrame) / 1000f, 0f, 0.1f);
     lastFrame = now;
     if (selected != null) selected.tick(dt);
+    if (!overview && selected != null && selected != visitedTab) visit(
+      selected
+    );
 
     super.render(g, mx, my, partialTick);
     renderSidebar(g, mx, my);
@@ -589,7 +805,18 @@ public class ModAdvancementScreen
     zoomInButton = null;
     fitButton = null;
     hideDoneButton = null;
+    editButton = null;
+    exportButton = null;
+    resetButton = null;
+    doneEditingButton = null;
     minimap = null;
+
+    if (overview) {
+      hovered = null;
+      renderOverview(g, mx, my);
+      renderSidebarTooltip(g, mx, my);
+      return;
+    }
 
     if (selected == null) {
       hovered = null;
@@ -623,7 +850,7 @@ public class ModAdvancementScreen
     List<Row> out = new ArrayList<>();
     int y = 0;
 
-    if (!query.isEmpty()) {
+    if (!searchQuery.isEmpty()) {
       for (AdvTab tab : orderedTabs) {
         for (AdvancementNode node : tab.nodes) {
           if (!matches(node)) continue;
@@ -632,6 +859,8 @@ public class ModAdvancementScreen
         }
       }
     } else {
+      out.add(new Row(y, OVERVIEW_H, null, null, null, true));
+      y += OVERVIEW_H;
       // Ungrouped tabs keep their place; a group sits where its first tab would
       List<Object> order = new ArrayList<>();
       Map<String, List<AdvTab>> groups = new LinkedHashMap<>();
@@ -702,12 +931,13 @@ public class ModAdvancementScreen
       int y = top + row.y();
       if (y + row.h() < TABS_Y || y > bottom) continue;
       boolean isHovered = row == hoveredRow;
-      if (row.result() != null) renderResultRow(g, row, y, isHovered);
+      if (row.overview()) renderOverviewRow(g, y, isHovered);
+      else if (row.result() != null) renderResultRow(g, row, y, isHovered);
       else if (row.tab() != null) renderTabRow(g, row, y, isHovered);
       else renderGroupRow(g, row, y, isHovered);
     }
 
-    if (rows.isEmpty() && !query.isEmpty()) g.drawString(
+    if (rows.isEmpty() && !searchQuery.isEmpty()) g.drawString(
       font,
       Component.translatable(
         "screen.customizable_advancements.advancements.no_results"
@@ -804,7 +1034,7 @@ public class ModAdvancementScreen
 
   private void renderTabRow(GuiGraphics g, Row row, int y, boolean isHovered) {
     AdvTab tab = row.tab();
-    boolean isSelected = tab == selected;
+    boolean isSelected = tab == selected && !overview;
     int indent = row.group() != null ? 6 : 0;
     int accent = tab.style.accent(AdvancementType.TASK);
 
@@ -817,9 +1047,22 @@ public class ModAdvancementScreen
 
     DisplayInfo d = display(tab.root);
     g.renderFakeItem(d.getIcon(), 6 + indent, y + 4);
+    int unseen = unseenCount(tab);
+    int badgeW =
+      unseen > 0
+        ? OverviewPanel.drawBadge(
+            g,
+            font,
+            SIDEBAR_W - 6,
+            y + 3,
+            Component.literal("+" + unseen),
+            NEW_COLOR
+          ) +
+          3
+        : 0;
     g.drawString(
       font,
-      trim(d.getTitle(), SIDEBAR_W - 34 - indent),
+      trim(d.getTitle(), SIDEBAR_W - 34 - indent - badgeW),
       26 + indent,
       y + 4,
       isSelected ? TEXT : TEXT_DIM,
@@ -848,7 +1091,83 @@ public class ModAdvancementScreen
     Component label = Component.literal(open ? "▼ " : "▶ ").append(
       Component.translatableWithFallback(row.group(), row.group())
     );
-    g.drawString(font, trim(label, SIDEBAR_W - 12), 6, y + 3, TEXT_DIM, false);
+    int unseen = 0;
+    for (AdvTab tab : orderedTabs) {
+      if (tab.style.group().filter(row.group()::equals).isPresent()) unseen +=
+        unseenCount(tab);
+    }
+    int badgeW =
+      unseen > 0
+        ? OverviewPanel.drawBadge(
+            g,
+            font,
+            SIDEBAR_W - 6,
+            y + 2,
+            Component.literal("+" + unseen),
+            NEW_COLOR
+          ) +
+          3
+        : 0;
+    g.drawString(
+      font,
+      trim(label, SIDEBAR_W - 12 - badgeW),
+      6,
+      y + 3,
+      TEXT_DIM,
+      false
+    );
+  }
+
+  private void renderOverviewRow(GuiGraphics g, int y, boolean isHovered) {
+    if (overview) {
+      g.fill(0, y, SIDEBAR_W - 1, y + OVERVIEW_H, 0x33FFFFFF);
+      g.fill(0, y, 2, y + OVERVIEW_H, TEXT);
+    } else if (isHovered) {
+      g.fill(0, y, SIDEBAR_W - 1, y + OVERVIEW_H, 0x18FFFFFF);
+    }
+    int unseen = 0;
+    for (AdvTab tab : orderedTabs) unseen += unseenCount(tab);
+    int badgeW =
+      unseen > 0
+        ? OverviewPanel.drawBadge(
+            g,
+            font,
+            SIDEBAR_W - 6,
+            y + 5,
+            Component.literal("+" + unseen),
+            NEW_COLOR
+          ) +
+          3
+        : 0;
+    g.drawString(
+      font,
+      trim(
+        Component.translatable("screen.customizable_advancements.overview"),
+        SIDEBAR_W - 14 - badgeW
+      ),
+      8,
+      y + 6,
+      overview ? TEXT : TEXT_DIM,
+      false
+    );
+  }
+
+  /** The Overview page in place of the tree. */
+  private void renderOverview(GuiGraphics g, int mx, int my) {
+    int x0 = canvasX0(),
+      x1 = width;
+    g.fill(x0, HEADER_H, x1, height, BG);
+    g.fill(x0, 0, x1, HEADER_H, PANEL);
+    g.fill(x0, HEADER_H - 1, x1, HEADER_H, EDGE);
+    g.drawString(
+      font,
+      Component.translatable("screen.customizable_advancements.overview"),
+      x0 + 10,
+      9,
+      TEXT,
+      false
+    );
+    overviewPanel.render(g, font, x0, HEADER_H, x1, height, mx, my);
   }
 
   private void renderResultRow(
@@ -888,6 +1207,7 @@ public class ModAdvancementScreen
 
   /** Opens a node's tab, focuses it and centers the view on it. */
   private void jumpTo(AdvTab tab, AdvancementNode node, boolean smooth) {
+    overview = false;
     if (tab != selected) {
       select(tab);
       smooth = false; // a new tab: no animation from wherever it was
@@ -910,6 +1230,11 @@ public class ModAdvancementScreen
     int accent = style.accent(AdvancementType.TASK);
     g.fill(x0, 0, x1, HEADER_H, PANEL);
     g.fill(x0, HEADER_H - 1, x1, HEADER_H, EDGE);
+
+    if (editing) {
+      renderEditorHeader(g, mx, my, x0, x1, accent);
+      return;
+    }
 
     // Toolbar, right to left
     boolean hiding = ClientConfig.HIDE_COMPLETED.get();
@@ -969,7 +1294,21 @@ public class ModAdvancementScreen
       "  " +
       Math.round((100f * doneCount) / total) +
       "%";
-    int statsX = zoomOutButton.x0() - 8 - font.width(stats);
+    int left = zoomOutButton.x0();
+    if (ClientConfig.LAYOUT_EDITOR.get()) {
+      editButton = drawButtonRightAligned(
+        g,
+        left - 6,
+        6,
+        Component.translatable("screen.customizable_advancements.editor.edit"),
+        accent,
+        false,
+        mx,
+        my
+      );
+      left = editButton.x0();
+    }
+    int statsX = left - 8 - font.width(stats);
     g.drawString(font, stats, statsX, 9, accent, false);
     g.drawString(
       font,
@@ -979,6 +1318,148 @@ public class ModAdvancementScreen
       style.titleColor().orElse(TEXT),
       false
     );
+  }
+
+  private void renderEditorHeader(
+    GuiGraphics g,
+    int mx,
+    int my,
+    int x0,
+    int x1,
+    int accent
+  ) {
+    doneEditingButton = drawButtonRightAligned(
+      g,
+      x1 - 6,
+      6,
+      Component.translatable("screen.customizable_advancements.editor.done"),
+      accent,
+      true,
+      mx,
+      my
+    );
+    resetButton = drawButtonRightAligned(
+      g,
+      doneEditingButton.x0() - 3,
+      6,
+      Component.translatable("screen.customizable_advancements.editor.reset"),
+      accent,
+      false,
+      mx,
+      my
+    );
+    exportButton = drawButtonRightAligned(
+      g,
+      resetButton.x0() - 3,
+      6,
+      Component.translatable("screen.customizable_advancements.editor.export"),
+      accent,
+      false,
+      mx,
+      my
+    );
+    g.drawString(
+      font,
+      trim(
+        Component.translatable("screen.customizable_advancements.editor.hint"),
+        Math.max(0, exportButton.x0() - x0 - 20)
+      ),
+      x0 + 10,
+      9,
+      NEW_COLOR,
+      false
+    );
+  }
+
+  /** Faint lines through the grid cells' centers, for the layout editor. */
+  private void renderEditorGrid(GuiGraphics g, AdvTab tab) {
+    float sx = tab.style.spacing().x,
+      sy = tab.style.spacing().y;
+    double left = -tab.panX / tab.zoom,
+      top = -tab.panY / tab.zoom;
+    double right = left + canvasWidth() / tab.zoom,
+      bottom = top + canvasHeight() / tab.zoom;
+    float width = 1f / tab.zoom;
+    LineRenderer lines = new LineRenderer(g);
+    for (
+      int i = (int) Math.floor(left / sx) - 1;
+      i <= Math.ceil(right / sx);
+      i++
+    ) {
+      float x = i * sx + NODE / 2f;
+      lines.polyline(
+        new float[] { x, (float) top, x, (float) bottom },
+        width,
+        0x22FFFFFF,
+        0f,
+        false
+      );
+    }
+    for (
+      int j = (int) Math.floor(top / sy) - 1;
+      j <= Math.ceil(bottom / sy);
+      j++
+    ) {
+      float y = j * sy + NODE / 2f;
+      lines.polyline(
+        new float[] { (float) left, y, (float) right, y },
+        width,
+        0x22FFFFFF,
+        0f,
+        false
+      );
+    }
+    lines.end();
+  }
+
+  /** Expanding rings and sparks on newly completed advancements. */
+  private void renderBursts(GuiGraphics g, AdvTab tab) {
+    long now = Util.getMillis();
+    bursts.removeIf(b -> now - b.start() > BURST_MS);
+    if (bursts.isEmpty()) return;
+    LineRenderer lines = new LineRenderer(g);
+    for (Burst burst : bursts) {
+      AdvancementNode node = burst.node();
+      if (node.root() != tab.root || !visible(tab, node)) continue;
+      float t = (now - burst.start()) / (float) BURST_MS;
+      if (t < 0f) continue;
+      int accent = tab.style.accent(
+        node.holder().id(),
+        display(node).getType()
+      );
+      int color = withAlpha(accent, Math.round(0xE0 * (1f - t)));
+      float cx = nx(tab, node) + NODE / 2f,
+        cy = ny(tab, node) + NODE / 2f;
+      float r = NODE * 0.6f + 22f * t;
+
+      int segments = 32;
+      float[] ring = new float[(segments + 1) * 2];
+      for (int k = 0; k <= segments; k++) {
+        double a = (2 * Math.PI * k) / segments;
+        ring[k * 2] = cx + (float) Math.cos(a) * r;
+        ring[k * 2 + 1] = cy + (float) Math.sin(a) * r;
+      }
+      lines.polyline(ring, 2f * (1f - t) + 0.75f, color, 0f, false);
+
+      for (int k = 0; k < 8; k++) {
+        double a = (k * Math.PI) / 4 + t * 0.8;
+        float d0 = r + 3f + 4f * t,
+          d1 = d0 + 4f;
+        lines.polyline(
+          new float[] {
+            cx + (float) Math.cos(a) * d0,
+            cy + (float) Math.sin(a) * d0,
+            cx + (float) Math.cos(a) * d1,
+            cy + (float) Math.sin(a) * d1,
+          },
+          1.5f,
+          color,
+          0f,
+          false
+        );
+      }
+    }
+    lines.end();
   }
 
   private void renderCanvas(GuiGraphics g, int mx, int my) {
@@ -996,6 +1477,7 @@ public class ModAdvancementScreen
     pose.translate(x0 + tab.panX, y0 + tab.panY, 0);
     pose.scale(tab.zoom, tab.zoom, 1f);
 
+    if (editing) renderEditorGrid(g, tab);
     LineRenderer lines = new LineRenderer(g);
     for (AdvancementNode node : tab.nodes) {
       AdvancementNode parentNode = node.parent();
@@ -1036,7 +1518,7 @@ public class ModAdvancementScreen
       int x = nx(tab, node),
         y = ny(tab, node);
       DisplayInfo d = display(node);
-      if (recentlyCompleted(node)) {
+      if (recentlyCompleted(node) || isNew(tab, node)) {
         int accent = tab.style.accent(node.holder().id(), d.getType());
         g.renderOutline(
           x - 3,
@@ -1047,6 +1529,13 @@ public class ModAdvancementScreen
         );
       }
       drawNode(g, tab, node, d, x, y);
+      if (editing && tab.moved(node)) g.renderOutline(
+        x - 2,
+        y - 2,
+        NODE + 4,
+        NODE + 4,
+        NEW_COLOR
+      );
       NeoForge.EVENT_BUS.post(
         new AdvancementScreenEvent.RenderNode(
           this,
@@ -1062,6 +1551,7 @@ public class ModAdvancementScreen
         mouseIn && cmx >= x && cmx < x + NODE && cmy >= y && cmy < y + NODE
       ) hovered = node;
     }
+    renderBursts(g, tab);
 
     pose.popPose();
     g.disableScissor();
@@ -1141,8 +1631,14 @@ public class ModAdvancementScreen
       py = ny(tab, from) + NODE / 2f;
     float cx = nx(tab, to) + NODE / 2f,
       cy = ny(tab, to) + NODE / 2f;
+    TabStyle.TreeLayout layout = tab.style.layout();
+    boolean vertical = layout == TabStyle.TreeLayout.VERTICAL;
+    TabStyle.LineStyle lineStyle =
+      layout == TabStyle.TreeLayout.RADIAL
+        ? TabStyle.LineStyle.STRAIGHT
+        : tab.style.lineStyle();
 
-    switch (tab.style.lineStyle()) {
+    switch (lineStyle) {
       case STRAIGHT -> lines.polyline(
         new float[] { px, py, cx, cy },
         width,
@@ -1151,8 +1647,21 @@ public class ModAdvancementScreen
         false
       );
       case CURVED -> {
-        // Cubic bezier, leaving the parent and entering the child horizontally
-        float midX = (px + cx) / 2f;
+        // Cubic bezier, leaving the parent and entering the child along the tree's direction
+        float c1x, c1y, c2x, c2y;
+        if (vertical) {
+          float midY = (py + cy) / 2f;
+          c1x = px;
+          c1y = midY;
+          c2x = cx;
+          c2y = midY;
+        } else {
+          float midX = (px + cx) / 2f;
+          c1x = midX;
+          c1y = py;
+          c2x = midX;
+          c2y = cy;
+        }
         int steps = Mth.clamp(
           (int) ((Math.abs(cx - px) + Math.abs(cy - py)) / 6f),
           8,
@@ -1162,28 +1671,37 @@ public class ModAdvancementScreen
         for (int i = 0; i <= steps; i++) {
           float t = i / (float) steps,
             u = 1 - t;
-          points[i * 2] =
-            u * u * u * px +
-            3 * u * u * t * midX +
-            3 * u * t * t * midX +
-            t * t * t * cx;
-          points[i * 2 + 1] =
-            u * u * u * py +
-            3 * u * u * t * py +
-            3 * u * t * t * cy +
-            t * t * t * cy;
+          float a = u * u * u,
+            b = 3 * u * u * t,
+            c = 3 * u * t * t,
+            d = t * t * t;
+          points[i * 2] = a * px + b * c1x + c * c2x + d * cx;
+          points[i * 2 + 1] = a * py + b * c1y + c * c2y + d * cy;
         }
         lines.polyline(points, width, color, dash, false);
       }
       case ELBOW -> {
-        float mid = nx(tab, to) - Math.round(tab.style.spacing().x - NODE) / 2;
-        lines.polyline(
-          new float[] { px, py, mid, py, mid, cy, cx, cy },
-          width,
-          color,
-          dash,
-          true
-        );
+        if (vertical) {
+          float mid =
+            ny(tab, to) - Math.round(tab.style.spacing().y - NODE) / 2;
+          lines.polyline(
+            new float[] { px, py, px, mid, cx, mid, cx, cy },
+            width,
+            color,
+            dash,
+            true
+          );
+        } else {
+          float mid =
+            nx(tab, to) - Math.round(tab.style.spacing().x - NODE) / 2;
+          lines.polyline(
+            new float[] { px, py, mid, py, mid, cy, cx, cy },
+            width,
+            color,
+            dash,
+            true
+          );
+        }
       }
     }
   }
@@ -1622,8 +2140,88 @@ public class ModAdvancementScreen
     );
   }
 
+  /** Gives the Overview page what it needs from this screen. */
+  private final class OverviewHost implements OverviewPanel.Host {
+
+    @Override
+    public List<AdvTab> tabs() {
+      return orderedTabs;
+    }
+
+    @Override
+    public boolean done(AdvancementNode node) {
+      return ModAdvancementScreen.this.done(node);
+    }
+
+    @Override
+    public @Nullable Instant completedAt(AdvancementNode node) {
+      return ModAdvancementScreen.this.completedAt(node);
+    }
+
+    @Override
+    public float percent(AdvancementNode node) {
+      AdvancementProgress p = progress.get(node.holder());
+      return p == null ? 0f : p.getPercent();
+    }
+
+    @Override
+    public int unseen(AdvTab tab) {
+      return unseenCount(tab);
+    }
+
+    @Override
+    public boolean isNew(AdvTab tab, AdvancementNode node) {
+      return ModAdvancementScreen.this.isNew(tab, node);
+    }
+
+    @Override
+    public void openTab(AdvTab tab) {
+      playClick();
+      select(tab);
+    }
+
+    @Override
+    public void openNode(AdvTab tab, AdvancementNode node) {
+      playClick();
+      jumpTo(tab, node, false);
+    }
+  }
+
+  private void exportLayout() {
+    if (selected == null) return;
+    playClick();
+    try {
+      String path = LayoutExport.export(selected);
+      CustomToasts.builder(new ItemStack(Items.WRITABLE_BOOK))
+        .header(
+          Component.translatable(
+            "toast.customizable_advancements.layout_exported"
+          )
+        )
+        .title(Component.literal(path))
+        .description(
+          Component.translatable(
+            "toast.customizable_advancements.layout_exported.desc"
+          )
+        )
+        .accent(NEW_COLOR)
+        .show();
+    } catch (IOException e) {
+      CustomToasts.builder(new ItemStack(Items.BARRIER))
+        .header(
+          Component.translatable(
+            "toast.customizable_advancements.export_failed"
+          )
+        )
+        .title(Component.literal(String.valueOf(e.getMessage())))
+        .accent(0xFFFF5555)
+        .show();
+    }
+  }
+
   private void togglePin(AdvancementNode node) {
     playClick();
+    invalidateDerived();
     if (!Pins.toggle(node.holder().id())) CustomToasts.builder(
       new ItemStack(Items.BARRIER)
     )
@@ -1661,7 +2259,11 @@ public class ModAdvancementScreen
 
   private void switchTab(int direction) {
     if (orderedTabs.isEmpty()) return;
-    int index = selected == null ? 0 : orderedTabs.indexOf(selected);
+    if (overview || selected == null) {
+      select(orderedTabs.get(direction > 0 ? 0 : orderedTabs.size() - 1));
+      return;
+    }
+    int index = orderedTabs.indexOf(selected);
     index = Math.floorMod(index + direction, orderedTabs.size());
     select(orderedTabs.get(index));
   }
@@ -1692,8 +2294,24 @@ public class ModAdvancementScreen
       return true;
     }
 
+    if (overview && mx >= canvasX0()) {
+      if (my >= HEADER_H) overviewPanel.mouseClicked(mx, my);
+      return true;
+    }
+
     if (selected != null && my < HEADER_H && mx >= canvasX0()) {
-      if (hideDoneButton != null && hideDoneButton.contains(mx, my)) {
+      if (doneEditingButton != null && doneEditingButton.contains(mx, my)) {
+        playClick();
+        editing = false;
+      } else if (resetButton != null && resetButton.contains(mx, my)) {
+        playClick();
+        selected.resetEdits();
+      } else if (exportButton != null && exportButton.contains(mx, my)) {
+        exportLayout();
+      } else if (editButton != null && editButton.contains(mx, my)) {
+        playClick();
+        editing = true;
+      } else if (hideDoneButton != null && hideDoneButton.contains(mx, my)) {
         playClick();
         ClientConfig.set(
           ClientConfig.HIDE_COMPLETED,
@@ -1727,7 +2345,10 @@ public class ModAdvancementScreen
     if (mx < SIDEBAR_W && my >= TABS_Y) {
       Row row = rowAt(mx, my);
       if (row == null) return false;
-      if (row.result() != null) {
+      if (row.overview()) {
+        playClick();
+        openOverview();
+      } else if (row.result() != null) {
         jumpTo(row.tab(), row.result(), smooth());
       } else if (row.tab() != null) {
         select(row.tab());
@@ -1747,9 +2368,34 @@ public class ModAdvancementScreen
     if (button == 0 && selected != null && inCanvas(mx, my)) {
       pressed = true;
       dragDistance = 0;
+      if (editing && hovered != null) {
+        draggingNode = hovered;
+        dragOffsetX = toTreeX(mx) - nx(selected, hovered);
+        dragOffsetY = toTreeY(my) - ny(selected, hovered);
+      }
       return true;
     }
     return false;
+  }
+
+  private double toTreeX(double mx) {
+    return (mx - canvasX0() - selected.panX) / selected.zoom;
+  }
+
+  private double toTreeY(double my) {
+    return (my - canvasY0() - selected.panY) / selected.zoom;
+  }
+
+  /** Moves the dragged node under the mouse, snapped to half cells (tenths with Shift). */
+  private void dragNode(double mx, double my) {
+    AdvTab tab = selected;
+    float step = hasShiftDown() ? 0.1f : 0.5f;
+    float gx = (float) ((toTreeX(mx) - dragOffsetX) / tab.style.spacing().x);
+    float gy = (float) ((toTreeY(my) - dragOffsetY) / tab.style.spacing().y);
+    tab.move(
+      draggingNode,
+      new Vec2(Math.round(gx / step) * step, Math.round(gy / step) * step)
+    );
   }
 
   @Override
@@ -1765,8 +2411,12 @@ public class ModAdvancementScreen
       return true;
     }
     if (pressed && selected != null) {
-      selected.setView(selected.panX + dx, selected.panY + dy, selected.zoom);
       dragDistance += Math.abs(dx) + Math.abs(dy);
+      if (draggingNode != null) {
+        if (dragDistance >= 3) dragNode(mx, my);
+      } else {
+        selected.setView(selected.panX + dx, selected.panY + dy, selected.zoom);
+      }
       return true;
     }
     return super.mouseDragged(mx, my, button, dx, dy);
@@ -1780,6 +2430,7 @@ public class ModAdvancementScreen
     }
     if (pressed && button == 0) {
       pressed = false;
+      draggingNode = null;
       if (dragDistance < 3) focused = hovered == focused ? null : hovered;
       return true;
     }
@@ -1799,6 +2450,10 @@ public class ModAdvancementScreen
         0,
         maxSidebarScroll()
       );
+      return true;
+    }
+    if (overview) {
+      overviewPanel.mouseScrolled(scrollY);
       return true;
     }
     if (focused != null && mx >= width - DETAILS_W) {
@@ -1853,6 +2508,10 @@ public class ModAdvancementScreen
         focused = null;
         return true;
       }
+      if (editing) {
+        editing = false;
+        return true;
+      }
       return super.keyPressed(key, scan, modifiers);
     }
     if (minecraft.options.keyAdvancements.matches(key, scan)) {
@@ -1867,6 +2526,14 @@ public class ModAdvancementScreen
     if (key == GLFW.GLFW_KEY_PAGE_DOWN) {
       switchTab(1);
       return true;
+    }
+
+    if (overview) {
+      if (key == GLFW.GLFW_KEY_UP || key == GLFW.GLFW_KEY_DOWN) {
+        overviewPanel.scrollBy(key == GLFW.GLFW_KEY_UP ? -24 : 24);
+        return true;
+      }
+      return super.keyPressed(key, scan, modifiers);
     }
 
     AdvTab tab = selected;

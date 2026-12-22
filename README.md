@@ -4,10 +4,13 @@ A redesigned advancement screen, advancement toasts and recipe toasts for NeoFor
 with fully customizable tabs. Client-side only: advancements themselves stay vanilla, so it
 works on any server and with any mod's advancements.
 
-- **Screen:** searchable sidebar with groups, zoomable tree with a minimap, smooth camera,
-  details panel with every criterion, completion dates and lore pages
+- **Screen:** an Overview page, searchable sidebar with filters and groups, zoomable tree with
+  a minimap, details panel with every criterion, completion dates and lore pages
+- **What's new:** badges and a small celebration for advancements you haven't seen yet
+- **Layouts:** vanilla, vertical or radial trees, plus an in-game editor to arrange them
 - **Tracker:** pin up to 10 advancements to a HUD list that shows what's left
-- **Toasts:** redesigned advancement and recipe toasts, with per-tab headers and sounds
+- **Toasts:** redesigned advancement and recipe toasts with per-tab headers and sounds, plus
+  progress toasts
 - **For mods:** a datagen builder for tabs, plus client APIs for toasts, pins, opening the
   screen and drawing into it
 - **For resource packs:** restyle any tab (vanilla included) with one JSON file
@@ -20,43 +23,68 @@ Install on the client. Every advancement tab, vanilla or modded, uses the new sc
 
 | Action                        | How                                                                        |
 | ----------------------------- | -------------------------------------------------------------------------- |
+| See all your progress         | **Overview** at the top of the sidebar                                     |
 | Move around                   | Drag, or arrow keys                                                        |
 | Zoom                          | Scroll wheel, `+` / `-`, or the header buttons                             |
 | Fit the whole tab             | `Home` or the **Fit** button                                               |
 | Show an advancement's details | Click it (click again or `Esc` to close)                                   |
 | Search every tab              | Start typing, or `Ctrl+F`; `Enter` jumps to the first result, `Esc` clears |
+| Filter a search               | `is:done`, `type:challenge`, `-is:pinned` and more (below)                 |
 | Switch tabs                   | Click in the sidebar, or `Page Up` / `Page Down`                           |
 | Jump around a big tab         | Click or drag on the minimap                                               |
 | Hide finished branches        | **Hide done** in the header                                                |
 | Pin to the HUD                | **Pin** in the details panel                                               |
 | Read lore                     | **Lore** in the details panel (when the advancement has pages)             |
+| Rearrange a tab               | **Edit layout** in the header, once `screen.layoutEditor` is on            |
 
 Two keybinds are available under _Controls → Customizable Advancements_, unbound by default:
 **Show/hide pinned tracker** and **Open pinned advancement**.
+
+Search words match titles, descriptions and criterion names, and every word has to match.
+Filters: `is:done`, `is:todo`, `is:started` (some criteria done), `is:pinned`, `is:new`,
+`type:task` / `goal` / `challenge`, `tab:<name>` and `id:<text>`. Put `-` in front of anything
+to exclude it, and use `"quotes"` for phrases. Filters match by their start, so `is:d` already
+means `is:done`. Hover over the search box for a reminder.
+
+### What's new
+
+Advancements completed since you last looked at their tab count as **new**: the tab gets a
+`+N` badge in the sidebar, the Overview tags them NEW, and they pulse in the tree. Opening the
+tab plays a short burst on each of them, and so does completing one while you're looking.
+The first time you join a world, what's already done counts as seen. Seen times are saved
+per world in `config/customizable_advancements_seen.json`.
+
+When a pinned advancement gets closer without finishing (one more criterion done), a small
+progress toast shows how far along it is. Set `toasts.progressToasts` to `ALL` to get them
+for every advancement with several criteria, or `OFF`.
 
 ### Settings
 
 Open them from the Mods list (Config button). Everything applies immediately.
 
-| Setting                           | Default | What it does                                                 |
-| --------------------------------- | ------- | ------------------------------------------------------------ |
-| `toasts.replaceAdvancementToasts` | `true`  | Redesigned advancement toasts (off = vanilla's)              |
-| `toasts.replaceRecipeToasts`      | `true`  | Redesigned recipe toasts (off = vanilla's)                   |
-| `toasts.showRecipeToasts`         | `true`  | Show recipe toasts at all                                    |
-| `toasts.compactToasts`            | `false` | Smaller one-line toasts                                      |
-| `toasts.showDescriptions`         | `false` | Advancement description under the title                      |
-| `toasts.durationMultiplier`       | `1.0`   | How long toasts stay (0.25–4)                                |
-| `screen.hideCompleted`            | `false` | Hide branches that are entirely done                         |
-| `screen.smoothCamera`             | `true`  | Animate jumps, zoom buttons and Fit                          |
-| `screen.showMinimap`              | `true`  | Minimap when a tab doesn't fit                               |
-| `screen.rememberView`             | `true`  | Keep each tab's position and zoom until you quit             |
-| `screen.highlightRecentMinutes`   | `10`    | Pulse advancements completed in the last N minutes (0 = off) |
-| `tracker.showTracker`             | `true`  | Show the pinned tracker                                      |
-| `tracker.trackerSide`             | `LEFT`  | Screen side for the tracker                                  |
-| `tracker.trackerY`                | `0.33`  | Vertical position (0 = top, 1 = bottom)                      |
-| `tracker.trackerScale`            | `1.0`   | Tracker size (0.5–2)                                         |
-| `tracker.maxPins`                 | `3`     | How many advancements can be pinned (1–10)                   |
-| `tracker.criteriaShown`           | `3`     | Remaining criteria listed per pin (0–10)                     |
+| Setting                           | Default  | What it does                                                 |
+| --------------------------------- | -------- | ------------------------------------------------------------ |
+| `toasts.replaceAdvancementToasts` | `true`   | Redesigned advancement toasts (off = vanilla's)              |
+| `toasts.replaceRecipeToasts`      | `true`   | Redesigned recipe toasts (off = vanilla's)                   |
+| `toasts.showRecipeToasts`         | `true`   | Show recipe toasts at all                                    |
+| `toasts.compactToasts`            | `false`  | Smaller one-line toasts                                      |
+| `toasts.showDescriptions`         | `false`  | Advancement description under the title                      |
+| `toasts.durationMultiplier`       | `1.0`    | How long toasts stay (0.25–4)                                |
+| `toasts.progressToasts`           | `PINNED` | Progress toasts: `OFF`, `PINNED` or `ALL`                    |
+| `screen.hideCompleted`            | `false`  | Hide branches that are entirely done                         |
+| `screen.smoothCamera`             | `true`   | Animate jumps, zoom buttons and Fit                          |
+| `screen.showMinimap`              | `true`   | Minimap when a tab doesn't fit                               |
+| `screen.rememberView`             | `true`   | Keep each tab's position and zoom until you quit             |
+| `screen.highlightRecentMinutes`   | `10`     | Pulse advancements completed in the last N minutes (0 = off) |
+| `screen.newBadges`                | `true`   | Mark advancements completed since you last viewed their tab  |
+| `screen.celebrate`                | `true`   | Burst and chime on newly completed advancements              |
+| `screen.layoutEditor`             | `false`  | **Edit layout** button (for pack and mod makers)             |
+| `tracker.showTracker`             | `true`   | Show the pinned tracker                                      |
+| `tracker.trackerSide`             | `LEFT`   | Screen side for the tracker                                  |
+| `tracker.trackerY`                | `0.33`   | Vertical position (0 = top, 1 = bottom)                      |
+| `tracker.trackerScale`            | `1.0`    | Tracker size (0.5–2)                                         |
+| `tracker.maxPins`                 | `3`      | How many advancements can be pinned (1–10)                   |
+| `tracker.criteriaShown`           | `3`      | Remaining criteria listed per pin (0–10)                     |
 
 Pins are saved in `config/customizable_advancements_pins.json` and finished advancements
 unpin themselves.
@@ -112,8 +140,9 @@ Advancement ids are `<tab id>/<name>`; the root is `<tab id>/root`.
 
 **Tab options** (`AdvancementTab.Builder`): `order`, `group`, `background` (the texture vanilla's
 screen uses), `backgroundColor`, `layer`, `darken`, `lines(color, doneColor)`, `lineWidth`,
-`lineStyle`, `dashLocked`, `accent(type, hex)`, `frame(type, obtained, locked)`, `titleColor`,
-`spacing`, `toastHeader(type, text)`, `toastSound(type, sound)`, then `root(...)` and `node(...)`.
+`lineStyle`, `layout`, `dashLocked`, `accent(type, hex)`, `frame(type, obtained, locked)`,
+`titleColor`, `spacing`, `toastHeader(type, text)`, `toastSound(type, sound)`, then `root(...)`
+and `node(...)`.
 
 **Advancement options** (`AdvancementTab.Node`):
 
@@ -154,8 +183,8 @@ CustomToasts.builder(Items.ELYTRA)
 
 **Pins:** `AdvancementPins.pin(id)`, `unpin(id)`, `isPinned(id)`, `pinned()`, `max()`.
 
-**Opening the screen:** `AdvancementScreens.open()`, or `AdvancementScreens.open(id)` to open on
-an advancement with its details shown.
+**Opening the screen:** `AdvancementScreens.open()`, `AdvancementScreens.open(id)` to open on
+an advancement with its details shown, or `AdvancementScreens.openOverview()`.
 
 **Events** (on `NeoForge.EVENT_BUS`, client side), all subclasses of `AdvancementScreenEvent`:
 
@@ -187,6 +216,7 @@ optional; colors are `"#RRGGBB"` or `"#AARRGGBB"`.
     }
   ],
   "darken": 0.6,
+  "layout": "vertical",
   "line_style": "curved",
   "line_color": "#4A505C",
   "line_done_color": "#00E5FF",
@@ -214,6 +244,7 @@ optional; colors are `"#RRGGBB"` or `"#AARRGGBB"`.
 | `background_color`               | `#0C0E12`                    | Canvas color under the layers                                                                                                |
 | `layers`                         | the tab's vanilla background | Textures drawn in order: `texture`, `tile_size` (16), `parallax` (1), `alpha` (1), `scroll` ([0, 0] px/s), `stretch` (false) |
 | `darken`                         | `0.72`                       | Dark overlay over the layers (0–1)                                                                                           |
+| `layout`                         | `vanilla`                    | `vanilla` (grows right), `vertical` (grows down) or `radial` (root in the middle, straight lines)                            |
 | `line_style`                     | `elbow`                      | `elbow`, `straight` or `curved`                                                                                              |
 | `line_color` / `line_done_color` | `#4A505C` / the accent       | Lines to locked / completed advancements                                                                                     |
 | `line_width`                     | `2`                          | 1–6                                                                                                                          |
@@ -222,11 +253,22 @@ optional; colors are `"#RRGGBB"` or `"#AARRGGBB"`.
 | `accents`                        | cyan / orange / purple       | Per frame type (`task`, `goal`, `challenge`)                                                                                 |
 | `frames`                         | drawn frames                 | 24×24 textures per frame type: `obtained`, optional `locked`                                                                 |
 | `spacing`                        | `[34, 30]`                   | Pixels per grid column and row                                                                                               |
-| `positions`                      | vanilla layout               | Grid position per advancement id                                                                                             |
+| `positions`                      | from `layout`                | Grid position per advancement id (decimals allowed)                                                                          |
 | `nodes`                          | none                         | Per-advancement `accent` and `frame`                                                                                         |
 | `toast`                          | none                         | Per frame type: `headers` (lang key or text) and `sounds` (sound event ids)                                                  |
 
 Styles reload with `F3 + T`, even with the screen open.
+
+### Layout editor
+
+Turn on `screen.layoutEditor`, open a tab and press **Edit layout**. Drag advancements to move
+them: they snap to half cells, or tenths while you hold `Shift`. **Reset** puts the tab back,
+and **Done** or `Esc` leaves the editor. Moves last until you quit the game.
+
+**Export** writes the tab's `layout` and `positions` to
+`customizable_advancements/exports/<namespace>/<root path>.json` in the game folder and copies
+the same JSON to the clipboard. Merge it into the tab's style file, or use the numbers with
+`.at(x, y)` in the builder.
 
 ### Lore pages
 

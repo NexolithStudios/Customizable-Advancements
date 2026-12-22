@@ -36,7 +36,8 @@ public record TabStyle(
   Optional<String> group,
   Map<ResourceLocation, NodeStyle> nodes,
   boolean dashLocked,
-  ToastStyle toast
+  ToastStyle toast,
+  TreeLayout layout
 ) {
   public static final int DEFAULT_ORDER = 1000;
   public static final Vec2 DEFAULT_SPACING = new Vec2(34, 30);
@@ -80,7 +81,8 @@ public record TabStyle(
     Optional.empty(),
     Map.of(),
     false,
-    ToastStyle.DEFAULT
+    ToastStyle.DEFAULT,
+    TreeLayout.VANILLA
   );
 
   private static TabStyle combine(Look look, Layout layout) {
@@ -101,7 +103,8 @@ public record TabStyle(
       layout.group(),
       layout.nodes(),
       look.dashLocked(),
-      layout.toast()
+      layout.toast(),
+      layout.layout()
     );
   }
 
@@ -178,7 +181,8 @@ public record TabStyle(
     Map<ResourceLocation, Vec2> positions,
     Optional<String> group,
     Map<ResourceLocation, NodeStyle> nodes,
-    ToastStyle toast
+    ToastStyle toast,
+    TreeLayout layout
   ) {
     static final MapCodec<Layout> CODEC = RecordCodecBuilder.mapCodec(i ->
       i
@@ -202,7 +206,11 @@ public record TabStyle(
           ToastStyle.CODEC.optionalFieldOf(
             "toast",
             ToastStyle.DEFAULT
-          ).forGetter(Layout::toast)
+          ).forGetter(Layout::toast),
+          TreeLayout.CODEC.optionalFieldOf(
+            "layout",
+            TreeLayout.VANILLA
+          ).forGetter(Layout::layout)
         )
         .apply(i, Layout::new)
     );
@@ -215,7 +223,8 @@ public record TabStyle(
         s.positions(),
         s.group(),
         s.nodes(),
-        s.toast()
+        s.toast(),
+        s.layout()
       );
     }
   }
@@ -403,6 +412,31 @@ public record TabStyle(
         )
         .apply(i, NodeStyle::new)
     );
+  }
+
+  /**
+   * How the tree is arranged before manual positions apply. VANILLA grows to the right,
+   * VERTICAL grows downward, RADIAL puts the root in the middle with rings around it
+   * (radial trees always draw straight lines).
+   */
+  public enum TreeLayout implements StringRepresentable {
+    VANILLA("vanilla"),
+    VERTICAL("vertical"),
+    RADIAL("radial");
+
+    public static final Codec<TreeLayout> CODEC = StringRepresentable.fromEnum(
+      TreeLayout::values
+    );
+    private final String name;
+
+    TreeLayout(String name) {
+      this.name = name;
+    }
+
+    @Override
+    public String getSerializedName() {
+      return name;
+    }
   }
 
   public enum LineStyle implements StringRepresentable {
