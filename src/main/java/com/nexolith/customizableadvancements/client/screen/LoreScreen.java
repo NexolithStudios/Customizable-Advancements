@@ -1,5 +1,6 @@
 package com.nexolith.customizableadvancements.client.screen;
 
+import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
@@ -9,11 +10,16 @@ import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.util.Mth;
 import org.lwjgl.glfw.GLFW;
 
-/** Reads an advancement's lore pages, then returns to the advancement screen. */
+/**
+ * Reads an advancement's lore pages, then returns to the advancement screen. Pages too long
+ * for the panel continue on extra sheets instead of being cut off.
+ */
 public class LoreScreen extends Screen {
-
   private static final int W = 220;
   private static final int H = 180;
+  private static final int TEXT_TOP = 28;
+  private static final int LINE_H = 10;
+  private static final int LINES_PER_SHEET = (H - 60) / LINE_H;
   private static final int BG = 0xFF0C0E12;
   private static final int PANEL = 0xFF12151B;
   private static final int EDGE = 0xFF232833;
@@ -23,8 +29,8 @@ public class LoreScreen extends Screen {
   private final Screen parent;
   private final List<Component> pages;
   private final int accent;
-  private int page;
-  private List<FormattedCharSequence> lines = List.of();
+  private final List<List<FormattedCharSequence>> sheets = new ArrayList<>();
+  private int sheet;
   private Button prev;
   private Button next;
 
@@ -50,6 +56,22 @@ public class LoreScreen extends Screen {
 
   @Override
   protected void init() {
+    sheets.clear();
+    for (Component page : pages) {
+      List<FormattedCharSequence> lines = font.split(page, W - 24);
+      if (lines.isEmpty()) {
+        sheets.add(List.of());
+        continue;
+      }
+      for (int i = 0; i < lines.size(); i += LINES_PER_SHEET) {
+        sheets.add(
+          List.copyOf(
+            lines.subList(i, Math.min(lines.size(), i + LINES_PER_SHEET))
+          )
+        );
+      }
+    }
+
     prev = addRenderableWidget(
       Button.builder(Component.literal("<"), b -> turn(-1))
         .bounds(left() + 8, top() + H - 26, 20, 18)
@@ -64,10 +86,9 @@ public class LoreScreen extends Screen {
   }
 
   private void turn(int delta) {
-    page = Mth.clamp(page + delta, 0, Math.max(0, pages.size() - 1));
-    lines = pages.isEmpty() ? List.of() : font.split(pages.get(page), W - 24);
-    prev.active = page > 0;
-    next.active = page < pages.size() - 1;
+    sheet = Mth.clamp(sheet + delta, 0, Math.max(0, sheets.size() - 1));
+    prev.active = sheet > 0;
+    next.active = sheet < sheets.size() - 1;
   }
 
   @Override
@@ -93,16 +114,17 @@ public class LoreScreen extends Screen {
 
     g.drawCenteredString(font, title, x + W / 2, y + 10, accent);
 
-    int maxLines = (H - 60) / 10;
-    int ly = y + 28;
-    for (int i = 0; i < Math.min(lines.size(), maxLines); i++) {
-      g.drawString(font, lines.get(i), x + 12, ly, TEXT, false);
-      ly += 10;
+    if (!sheets.isEmpty()) {
+      int ly = y + TEXT_TOP;
+      for (FormattedCharSequence line : sheets.get(sheet)) {
+        g.drawString(font, line, x + 12, ly, TEXT, false);
+        ly += LINE_H;
+      }
     }
 
     g.drawCenteredString(
       font,
-      (page + 1) + " / " + Math.max(1, pages.size()),
+      (sheet + 1) + " / " + Math.max(1, sheets.size()),
       x + W / 2,
       y + H - 21,
       TEXT_DIM
@@ -110,12 +132,26 @@ public class LoreScreen extends Screen {
   }
 
   @Override
+  public boolean mouseScrolled(
+    double mx,
+    double my,
+    double scrollX,
+    double scrollY
+  ) {
+    if (scrollY != 0) {
+      turn(scrollY > 0 ? -1 : 1);
+      return true;
+    }
+    return super.mouseScrolled(mx, my, scrollX, scrollY);
+  }
+
+  @Override
   public boolean keyPressed(int key, int scan, int modifiers) {
-    if (key == GLFW.GLFW_KEY_LEFT) {
+    if (key == GLFW.GLFW_KEY_LEFT || key == GLFW.GLFW_KEY_PAGE_UP) {
       turn(-1);
       return true;
     }
-    if (key == GLFW.GLFW_KEY_RIGHT) {
+    if (key == GLFW.GLFW_KEY_RIGHT || key == GLFW.GLFW_KEY_PAGE_DOWN) {
       turn(1);
       return true;
     }

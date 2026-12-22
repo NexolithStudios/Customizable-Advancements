@@ -10,6 +10,12 @@ import com.nexolith.customizableadvancements.client.ClientConfig;
 import com.nexolith.customizableadvancements.client.CriterionNames;
 import com.nexolith.customizableadvancements.client.TabStyles;
 import com.nexolith.customizableadvancements.client.hud.Pins;
+import com.nexolith.customizableadvancements.client.render.LineRenderer;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.time.format.FormatStyle;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -26,6 +32,7 @@ import net.minecraft.advancements.AdvancementHolder;
 import net.minecraft.advancements.AdvancementNode;
 import net.minecraft.advancements.AdvancementProgress;
 import net.minecraft.advancements.AdvancementType;
+import net.minecraft.advancements.CriterionProgress;
 import net.minecraft.advancements.DisplayInfo;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.EditBox;
@@ -45,6 +52,7 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.phys.Vec2;
 import net.neoforged.neoforge.common.NeoForge;
 import org.jetbrains.annotations.Nullable;
+import org.lwjgl.glfw.GLFW;
 
 public class ModAdvancementScreen
   extends Screen
@@ -55,12 +63,24 @@ public class ModAdvancementScreen
   private static final int HEADER_H = 26;
   private static final int TABS_Y = 28;
   private static final int TAB_H = 24;
+  private static final int FOOTER_H = 22;
   private static final int NODE = 24;
   private static final int GROUP_H = 14;
   private static final int RESULT_H = 22;
-  private static final int DASH = 4;
+  private static final float DASH = 4f;
+  private static final float MIN_ZOOM = 0.25f;
+  private static final float MAX_ZOOM = 2.5f;
+  /** Smallest zoom used when a tab is first shown; the Fit button goes down to MIN_ZOOM. */
+  private static final float AUTO_FIT_ZOOM = 0.6f;
+  private static final float ZOOM_STEP = 1.15f;
+  private static final int MINIMAP_W = 110;
+  private static final int MINIMAP_H = 80;
+  private static final int PAN_STEP = 48;
 
+  /** Collapsed sidebar groups, kept while the game runs. */
   private static final Set<String> COLLAPSED = new HashSet<>();
+  /** Camera per tab root, kept while the game runs (see the rememberView setting). */
+  private static final Map<ResourceLocation, View> VIEWS = new HashMap<>();
 
   private static final int BG = 0xFF0C0E12;
   private static final int PANEL = 0xFF12151B;
@@ -70,6 +90,12 @@ public class ModAdvancementScreen
   private static final int TEXT = 0xFFFFFFFF;
   private static final int TEXT_DIM = 0xFF8A93A3;
   private static final int DONE_GREEN = 0xFF55FF88;
+
+  private static final DateTimeFormatter DATE_FORMAT =
+    DateTimeFormatter.ofLocalizedDateTime(
+      FormatStyle.MEDIUM,
+      FormatStyle.SHORT
+    ).withZone(ZoneId.systemDefault());
 
   private final ClientAdvancements advancements;
   private final @Nullable Screen parent;
@@ -81,20 +107,35 @@ public class ModAdvancementScreen
   private @Nullable AdvTab selected;
   private @Nullable AdvancementNode focused;
   private @Nullable AdvancementNode hovered;
+  private @Nullable ResourceLocation pendingFocus;
+  private @Nullable Set<AdvancementHolder> replayed;
   private EditBox search;
   private String query = "";
   private boolean listening;
   private boolean dirty = true;
   private int styleGeneration = -1;
+  private boolean initialized;
+  private int lastWidth;
+  private int lastHeight;
+  private long lastFrame;
+
   private boolean pressed;
+  private boolean minimapDragging;
   private double dragDistance;
   private double sidebarScroll;
   private List<Row> rows = List.of();
   private boolean rowsDirty = true;
-  private int lastWidth = -1;
-  private int lastHeight = -1;
+  private double detailsScroll;
+  private int detailsListHeight;
+  private @Nullable AdvancementNode detailsFor;
+
   private @Nullable Rect pinButton;
   private @Nullable Rect loreButton;
+  private @Nullable Rect zoomOutButton;
+  private @Nullable Rect zoomInButton;
+  private @Nullable Rect fitButton;
+  private @Nullable Rect hideDoneButton;
+  private @Nullable Minimap minimap;
 
   private record Rect(int x0, int y0, int x1, int y1) {
     boolean contains(double x, double y) {
@@ -110,13 +151,45 @@ public class ModAdvancementScreen
     @Nullable AdvancementNode result
   ) {}
 
+  private record View(double panX, double panY, float zoom) {}
+
+  /** Where the minimap was drawn, to turn clicks on it back into tree positions. */
+  private record Minimap(
+    Rect rect,
+    float scale,
+    int minX,
+    int minY,
+    int offsetX,
+    int offsetY
+  ) {}
+
+  private record Bounds(int minX, int minY, int maxX, int maxY) {
+    int width() {
+      return maxX - minX + NODE;
+    }
+
+    int height() {
+      return maxY - minY + NODE;
+    }
+  }
+
   public ModAdvancementScreen(
     ClientAdvancements advancements,
     @Nullable Screen parent
   ) {
+    this(advancements, parent, null);
+  }
+
+  /** Opens on the given advancement (centered, details shown) if the player can see it. */
+  public ModAdvancementScreen(
+    ClientAdvancements advancements,
+    @Nullable Screen parent,
+    @Nullable ResourceLocation focusOnOpen
+  ) {
     super(Component.translatable("gui.advancements"));
     this.advancements = advancements;
     this.parent = parent;
+    this.pendingFocus = focusOnOpen;
   }
 
   // ---------- lifecycle ----------
@@ -124,8 +197,14 @@ public class ModAdvancementScreen
   @Override
   protected void init() {
     if (!listening) {
+      // Re-attaching (e.g. back from the lore screen) replays every root; tabs that
+      // aren't replayed were removed while we weren't listening.
       listening = true;
+      replayed = new HashSet<>();
       advancements.setListener(this);
+      tabs.keySet().retainAll(replayed);
+      replayed = null;
+      if (selected != null && !tabs.containsValue(selected)) selected = null;
     }
     refreshTabs();
 
@@ -142,16 +221,25 @@ public class ModAdvancementScreen
     });
     addRenderableWidget(search);
 
-    if (width != lastWidth || height != lastHeight) {
+    // Recenter after a resize, but not when coming back from the lore screen
+    if (initialized && (width != lastWidth || height != lastHeight)) {
       tabs.values().forEach(t -> t.centered = false);
-      lastWidth = width;
-      lastHeight = height;
     }
+    initialized = true;
+    lastWidth = width;
+    lastHeight = height;
+    lastFrame = Util.getMillis();
+
     if (selected == null && !orderedTabs.isEmpty()) select(orderedTabs.get(0));
+    if (pendingFocus != null) {
+      openOn(pendingFocus);
+      pendingFocus = null;
+    }
   }
 
   @Override
   public void removed() {
+    saveViews();
     advancements.setListener(null);
     listening = false;
     ClientPacketListener connection = minecraft.getConnection();
@@ -176,12 +264,34 @@ public class ModAdvancementScreen
     boolean restyled = styleGeneration != TabStyles.generation();
     styleGeneration = TabStyles.generation();
     tabs.values().forEach(AdvTab::rebuild);
-    if (restyled) tabs.values().forEach(t -> t.centered = false);
+    if (restyled && initialized) tabs.values().forEach(t -> t.centered = false);
     List<AdvTab> list = new ArrayList<>(tabs.values());
     list.sort(Comparator.comparingInt(t -> t.style.order()));
     orderedTabs = list;
     dirty = false;
     rowsDirty = true;
+    if (
+      focused != null && (selected == null || !selected.nodes.contains(focused))
+    ) focused = null;
+  }
+
+  private void saveViews() {
+    if (!ClientConfig.REMEMBER_VIEW.get()) return;
+    for (AdvTab tab : tabs.values()) {
+      if (tab.centered) VIEWS.put(
+        tab.root.holder().id(),
+        new View(tab.targetX(), tab.targetY(), tab.targetZoom())
+      );
+    }
+  }
+
+  /** Selects the advancement's tab and centers on it, if it's in a loaded tab. */
+  private void openOn(ResourceLocation id) {
+    AdvancementNode node = advancements.getTree().get(id);
+    if (node == null || node.holder().value().display().isEmpty()) return;
+    AdvTab tab = tabs.get(node.root().holder());
+    if (tab == null || !tab.nodes.contains(node)) return;
+    jumpTo(tab, node, false);
   }
 
   // ---------- ClientAdvancements.Listener ----------
@@ -189,7 +299,22 @@ public class ModAdvancementScreen
   @Override
   public void onAddAdvancementRoot(AdvancementNode node) {
     if (node.holder().value().display().isEmpty()) return;
-    tabs.put(node.holder(), new AdvTab(node));
+    if (replayed != null) replayed.add(node.holder());
+    AdvTab existing = tabs.get(node.holder());
+    if (existing != null && existing.root == node) {
+      // Same tab replayed: keep its camera and the selection
+      dirty = true;
+      return;
+    }
+    AdvTab tab = new AdvTab(node);
+    View view = ClientConfig.REMEMBER_VIEW.get()
+      ? VIEWS.get(node.holder().id())
+      : null;
+    if (view != null) {
+      tab.setView(view.panX(), view.panY(), view.zoom());
+      tab.centered = true;
+    }
+    tabs.put(node.holder(), tab);
     dirty = true;
   }
 
@@ -256,10 +381,22 @@ public class ModAdvancementScreen
     return HEADER_H;
   }
 
+  private int canvasWidth() {
+    return canvasX1() - canvasX0();
+  }
+
+  private int canvasHeight() {
+    return height - canvasY0();
+  }
+
   private boolean inCanvas(double mx, double my) {
     return (
       mx >= canvasX0() && mx < canvasX1() && my >= canvasY0() && my < height
     );
+  }
+
+  private boolean overMinimap(double mx, double my) {
+    return minimap != null && minimap.rect().contains(mx, my);
   }
 
   private static DisplayInfo display(AdvancementNode node) {
@@ -285,6 +422,32 @@ public class ModAdvancementScreen
   private boolean done(AdvancementNode node) {
     AdvancementProgress p = progress.get(node.holder());
     return p != null && p.isDone();
+  }
+
+  /** When the advancement was completed: its last criterion's date. */
+  private @Nullable Instant completedAt(AdvancementNode node) {
+    AdvancementProgress p = progress.get(node.holder());
+    if (p == null || !p.isDone()) return null;
+    Instant latest = null;
+    for (String criterion : p.getCompletedCriteria()) {
+      CriterionProgress c = p.getCriterion(criterion);
+      Instant at = c == null ? null : c.getObtained();
+      if (at != null && (latest == null || at.isAfter(latest))) latest = at;
+    }
+    return latest;
+  }
+
+  private boolean recentlyCompleted(AdvancementNode node) {
+    int minutes = ClientConfig.HIGHLIGHT_RECENT_MINUTES.get();
+    if (minutes <= 0) return false;
+    Instant at = completedAt(node);
+    return (
+      at != null &&
+      Duration.between(at, Instant.now()).compareTo(
+        Duration.ofMinutes(minutes)
+      ) <
+      0
+    );
   }
 
   private boolean visible(AdvTab tab, AdvancementNode node) {
@@ -320,34 +483,76 @@ public class ModAdvancementScreen
     return 0xFF000000 | (r << 16) | (g << 8) | b;
   }
 
+  private static int withAlpha(int color, int alpha) {
+    return (color & 0x00FFFFFF) | (Mth.clamp(alpha, 0, 255) << 24);
+  }
+
   private FormattedCharSequence trim(Component text, int width) {
     return Language.getInstance().getVisualOrder(
       font.substrByWidth(text, width)
     );
   }
 
-  private void center(AdvTab tab) {
-    tab.centered = true;
-    if (tab.nodes.isEmpty()) return;
-
+  private @Nullable Bounds bounds(AdvTab tab) {
     int minX = Integer.MAX_VALUE,
       minY = Integer.MAX_VALUE,
       maxX = Integer.MIN_VALUE,
       maxY = Integer.MIN_VALUE;
+    boolean any = false;
     for (AdvancementNode n : tab.nodes) {
+      if (!visible(tab, n)) continue;
+      any = true;
       minX = Math.min(minX, nx(tab, n));
       maxX = Math.max(maxX, nx(tab, n));
       minY = Math.min(minY, ny(tab, n));
       maxY = Math.max(maxY, ny(tab, n));
     }
-    int w = canvasX1() - canvasX0(),
-      h = height - canvasY0();
-    int treeW = maxX - minX + NODE,
-      treeH = maxY - minY + NODE;
+    return any ? new Bounds(minX, minY, maxX, maxY) : null;
+  }
 
-    tab.zoom = 1f;
-    tab.panX = treeW > w ? 20 - minX : (w - treeW) / 2.0 - minX;
-    tab.panY = treeH > h ? 20 - minY : (h - treeH) / 2.0 - minY;
+  /** Fits the tree in view (zooming out no further than minZoom) and centers it. */
+  private void fit(AdvTab tab, float minZoom, boolean smooth) {
+    tab.centered = true;
+    Bounds b = bounds(tab);
+    if (b == null) return;
+    int w = canvasWidth(),
+      h = canvasHeight();
+    float zoom = Mth.clamp(
+      Math.min((w - 40f) / b.width(), (h - 40f) / b.height()),
+      minZoom,
+      1f
+    );
+    double panX =
+      b.width() * zoom > w - 40
+        ? 20 - b.minX() * zoom
+        : (w - b.width() * zoom) / 2.0 - b.minX() * zoom;
+    double panY =
+      b.height() * zoom > h - 40
+        ? 20 - b.minY() * zoom
+        : (h - b.height() * zoom) / 2.0 - b.minY() * zoom;
+    tab.moveTo(panX, panY, zoom, smooth);
+  }
+
+  /** Zooms by factor around a point in canvas coordinates. */
+  private void zoomAt(
+    AdvTab tab,
+    float factor,
+    double cx,
+    double cy,
+    boolean smooth
+  ) {
+    // Smooth zooms chain onto the running animation; instant ones start from what's on screen
+    float old = smooth ? tab.targetZoom() : tab.zoom;
+    double fromX = smooth ? tab.targetX() : tab.panX;
+    double fromY = smooth ? tab.targetY() : tab.panY;
+    float zoom = Mth.clamp(old * factor, MIN_ZOOM, MAX_ZOOM);
+    double panX = cx - ((cx - fromX) * zoom) / old;
+    double panY = cy - ((cy - fromY) * zoom) / old;
+    tab.moveTo(panX, panY, zoom, smooth);
+  }
+
+  private boolean smooth() {
+    return ClientConfig.SMOOTH_CAMERA.get();
   }
 
   // ---------- rendering ----------
@@ -369,8 +574,22 @@ public class ModAdvancementScreen
     if (dirty || styleGeneration != TabStyles.generation()) refreshTabs();
     if (rowsDirty) buildRows();
 
+    long now = Util.getMillis();
+    float dt = Mth.clamp((now - lastFrame) / 1000f, 0f, 0.1f);
+    lastFrame = now;
+    if (selected != null) selected.tick(dt);
+
     super.render(g, mx, my, partialTick);
     renderSidebar(g, mx, my);
+    renderSidebarFooter(g);
+
+    pinButton = null;
+    loreButton = null;
+    zoomOutButton = null;
+    zoomInButton = null;
+    fitButton = null;
+    hideDoneButton = null;
+    minimap = null;
 
     if (selected == null) {
       hovered = null;
@@ -384,13 +603,18 @@ public class ModAdvancementScreen
       return;
     }
 
-    if (!selected.centered) center(selected);
+    if (!selected.centered) fit(selected, AUTO_FIT_ZOOM, false);
     renderCanvas(g, mx, my);
-    renderHeader(g);
-    pinButton = null;
-    loreButton = null;
+    if (ClientConfig.SHOW_MINIMAP.get()) renderMinimap(g);
+    renderHeader(g, mx, my);
     if (focused != null) renderDetails(g, mx, my);
-    if (hovered != null && !pressed) renderNodeTooltip(g, hovered, mx, my);
+    else detailsFor = null;
+
+    if (hovered != null && !pressed && !minimapDragging) {
+      renderNodeTooltip(g, hovered, mx, my);
+    } else {
+      renderSidebarTooltip(g, mx, my);
+    }
   }
 
   /** Tabs (with group headers), or search results across every tab while searching. */
@@ -447,21 +671,37 @@ public class ModAdvancementScreen
     sidebarScroll = Mth.clamp(sidebarScroll, 0, maxSidebarScroll());
   }
 
+  private int sidebarListBottom() {
+    return Math.max(TABS_Y, height - FOOTER_H);
+  }
+
   private double maxSidebarScroll() {
     if (rows.isEmpty()) return 0;
     Row last = rows.get(rows.size() - 1);
-    return Math.max(0, last.y() + last.h() - (height - TABS_Y));
+    return Math.max(0, last.y() + last.h() - (sidebarListBottom() - TABS_Y));
+  }
+
+  private @Nullable Row rowAt(double mx, double my) {
+    if (
+      mx >= SIDEBAR_W || my < TABS_Y || my >= sidebarListBottom()
+    ) return null;
+    double ry = my - TABS_Y + sidebarScroll;
+    for (Row row : rows) {
+      if (ry >= row.y() && ry < row.y() + row.h()) return row;
+    }
+    return null;
   }
 
   private void renderSidebar(GuiGraphics g, int mx, int my) {
-    g.enableScissor(0, TABS_Y, SIDEBAR_W - 1, height);
+    int bottom = sidebarListBottom();
+    g.enableScissor(0, TABS_Y, SIDEBAR_W - 1, bottom);
     int top = TABS_Y - (int) sidebarScroll;
+    Row hoveredRow = rowAt(mx, my);
 
     for (Row row : rows) {
       int y = top + row.y();
-      if (y + row.h() < TABS_Y || y > height) continue;
-      boolean isHovered =
-        mx < SIDEBAR_W && my >= Math.max(y, TABS_Y) && my < y + row.h();
+      if (y + row.h() < TABS_Y || y > bottom) continue;
+      boolean isHovered = row == hoveredRow;
       if (row.result() != null) renderResultRow(g, row, y, isHovered);
       else if (row.tab() != null) renderTabRow(g, row, y, isHovered);
       else renderGroupRow(g, row, y, isHovered);
@@ -478,6 +718,88 @@ public class ModAdvancementScreen
       false
     );
     g.disableScissor();
+
+    // Scrollbar
+    double max = maxSidebarScroll();
+    if (max > 0) {
+      int track = bottom - TABS_Y;
+      int contentH = track + (int) max;
+      int barH = Math.max(12, (track * track) / contentH);
+      int barY = TABS_Y + (int) (((track - barH) * sidebarScroll) / max);
+      g.fill(SIDEBAR_W - 4, barY, SIDEBAR_W - 2, barY + barH, 0x60FFFFFF);
+    }
+  }
+
+  /** Overall progress over every tab. */
+  private void renderSidebarFooter(GuiGraphics g) {
+    int y = sidebarListBottom();
+    g.fill(0, y, SIDEBAR_W - 1, y + 1, EDGE);
+    long done = 0,
+      total = 0;
+    for (AdvTab tab : orderedTabs) {
+      done += tab.count(this::done);
+      total += tab.nodes.size();
+    }
+    String text =
+      done +
+      " / " +
+      total +
+      "  " +
+      (total == 0 ? 0 : (100 * done) / total) +
+      "%";
+    g.drawString(
+      font,
+      Component.translatable(
+        "screen.customizable_advancements.advancements.total"
+      ),
+      8,
+      y + 4,
+      TEXT_DIM,
+      false
+    );
+    g.drawString(
+      font,
+      text,
+      SIDEBAR_W - 8 - font.width(text),
+      y + 4,
+      TEXT,
+      false
+    );
+    int barW = SIDEBAR_W - 16;
+    g.fill(8, y + 15, 8 + barW, y + 17, EDGE);
+    g.fill(
+      8,
+      y + 15,
+      8 + (total == 0 ? 0 : (int) ((barW * done) / total)),
+      y + 17,
+      DONE_GREEN
+    );
+  }
+
+  private void renderSidebarTooltip(GuiGraphics g, int mx, int my) {
+    Row row = rowAt(mx, my);
+    if (row == null || row.tab() == null) return;
+    if (row.result() != null) {
+      DisplayInfo d = display(row.result());
+      List<FormattedCharSequence> lines = new ArrayList<>(
+        font.split(d.getDescription(), 180)
+      );
+      if (!lines.isEmpty()) g.renderTooltip(font, lines, mx, my);
+      return;
+    }
+    AdvTab tab = row.tab();
+    long done = tab.count(this::done);
+    int total = tab.nodes.size();
+    List<Component> lines = List.of(
+      display(tab.root).getTitle(),
+      Component.translatable(
+        "screen.customizable_advancements.advancements.tab_progress",
+        done,
+        total,
+        total == 0 ? 0 : (100 * done) / total
+      ).withStyle(ChatFormatting.GRAY)
+    );
+    g.renderComponentTooltip(font, lines, mx, my);
   }
 
   private void renderTabRow(GuiGraphics g, Row row, int y, boolean isHovered) {
@@ -487,13 +809,7 @@ public class ModAdvancementScreen
     int accent = tab.style.accent(AdvancementType.TASK);
 
     if (isSelected) {
-      g.fill(
-        0,
-        y,
-        SIDEBAR_W - 1,
-        y + TAB_H,
-        (accent & 0x00FFFFFF) | 0x33000000
-      );
+      g.fill(0, y, SIDEBAR_W - 1, y + TAB_H, withAlpha(accent, 0x33));
       g.fill(0, y, 2, y + TAB_H, accent);
     } else if (isHovered) {
       g.fill(0, y, SIDEBAR_W - 1, y + TAB_H, 0x18FFFFFF);
@@ -545,13 +861,7 @@ public class ModAdvancementScreen
     DisplayInfo d = display(node);
     if (node == focused) {
       int accent = row.tab().style.accent(node.holder().id(), d.getType());
-      g.fill(
-        0,
-        y,
-        SIDEBAR_W - 1,
-        y + row.h(),
-        (accent & 0x00FFFFFF) | 0x33000000
-      );
+      g.fill(0, y, SIDEBAR_W - 1, y + row.h(), withAlpha(accent, 0x33));
       g.fill(0, y, 2, y + row.h(), accent);
     } else if (isHovered) {
       g.fill(0, y, SIDEBAR_W - 1, y + row.h(), 0x18FFFFFF);
@@ -576,47 +886,97 @@ public class ModAdvancementScreen
     );
   }
 
-  /** Opens a result's tab, focuses the node and centers the view on it. */
-  private void jumpTo(AdvTab tab, AdvancementNode node) {
-    if (tab != selected) select(tab);
+  /** Opens a node's tab, focuses it and centers the view on it. */
+  private void jumpTo(AdvTab tab, AdvancementNode node, boolean smooth) {
+    if (tab != selected) {
+      select(tab);
+      smooth = false; // a new tab: no animation from wherever it was
+    }
     focused = node;
-    int w = canvasX1() - canvasX0(),
-      h = height - canvasY0();
-    tab.panX = w / 2.0 - (nx(tab, node) + NODE / 2.0) * tab.zoom;
-    tab.panY = h / 2.0 - (ny(tab, node) + NODE / 2.0) * tab.zoom;
+    float zoom = Math.max(tab.targetZoom(), AUTO_FIT_ZOOM);
+    tab.moveTo(
+      canvasWidth() / 2.0 - (nx(tab, node) + NODE / 2.0) * zoom,
+      canvasHeight() / 2.0 - (ny(tab, node) + NODE / 2.0) * zoom,
+      zoom,
+      smooth
+    );
     tab.centered = true;
   }
 
-  private void renderHeader(GuiGraphics g) {
+  private void renderHeader(GuiGraphics g, int mx, int my) {
     int x0 = canvasX0(),
       x1 = canvasX1();
     TabStyle style = selected.style;
+    int accent = style.accent(AdvancementType.TASK);
     g.fill(x0, 0, x1, HEADER_H, PANEL);
     g.fill(x0, HEADER_H - 1, x1, HEADER_H, EDGE);
-    g.drawString(
-      font,
-      trim(display(selected.root).getTitle(), x1 - x0 - 120),
-      x0 + 10,
-      9,
-      style.titleColor().orElse(TEXT),
-      false
+
+    // Toolbar, right to left
+    boolean hiding = ClientConfig.HIDE_COMPLETED.get();
+    hideDoneButton = drawButtonRightAligned(
+      g,
+      x1 - 6,
+      6,
+      Component.translatable(
+        hiding
+          ? "screen.customizable_advancements.advancements.show_done"
+          : "screen.customizable_advancements.advancements.hide_done"
+      ),
+      accent,
+      hiding,
+      mx,
+      my
+    );
+    fitButton = drawButtonRightAligned(
+      g,
+      hideDoneButton.x0() - 3,
+      6,
+      Component.translatable(
+        "screen.customizable_advancements.advancements.fit"
+      ),
+      accent,
+      false,
+      mx,
+      my
+    );
+    zoomInButton = drawButtonRightAligned(
+      g,
+      fitButton.x0() - 3,
+      6,
+      Component.literal("+"),
+      accent,
+      false,
+      mx,
+      my
+    );
+    zoomOutButton = drawButtonRightAligned(
+      g,
+      zoomInButton.x0() - 3,
+      6,
+      Component.literal("-"),
+      accent,
+      false,
+      mx,
+      my
     );
 
-    long doneCount = selected.nodes.stream().filter(this::done).count();
+    long doneCount = selected.count(this::done);
     int total = Math.max(1, selected.nodes.size());
     String stats =
       doneCount +
       " / " +
       selected.nodes.size() +
-      "   " +
+      "  " +
       Math.round((100f * doneCount) / total) +
       "%";
+    int statsX = zoomOutButton.x0() - 8 - font.width(stats);
+    g.drawString(font, stats, statsX, 9, accent, false);
     g.drawString(
       font,
-      stats,
-      x1 - 10 - font.width(stats),
+      trim(display(selected.root).getTitle(), Math.max(0, statsX - x0 - 20)),
+      x0 + 10,
       9,
-      style.accent(AdvancementType.TASK),
+      style.titleColor().orElse(TEXT),
       false
     );
   }
@@ -636,6 +996,7 @@ public class ModAdvancementScreen
     pose.translate(x0 + tab.panX, y0 + tab.panY, 0);
     pose.scale(tab.zoom, tab.zoom, 1f);
 
+    LineRenderer lines = new LineRenderer(g);
     for (AdvancementNode node : tab.nodes) {
       AdvancementNode parentNode = node.parent();
       if (
@@ -647,13 +1008,14 @@ public class ModAdvancementScreen
         ? tab.style
             .lineDoneColor()
             .orElse(
-              (tab.style.accent(node.holder().id(), display(node).getType()) &
-                  0x00FFFFFF) |
-                0xC0000000
+              withAlpha(
+                tab.style.accent(node.holder().id(), display(node).getType()),
+                0xC0
+              )
             )
         : tab.style.lineColor();
       drawConnector(
-        g,
+        lines,
         tab,
         parentNode,
         node,
@@ -661,17 +1023,41 @@ public class ModAdvancementScreen
         tab.style.dashLocked() && !done(node)
       );
     }
+    lines.end();
 
     hovered = null;
-    boolean mouseIn = inCanvas(mx, my);
+    boolean mouseIn = inCanvas(mx, my) && !overMinimap(mx, my);
     double cmx = (mx - x0 - tab.panX) / tab.zoom;
     double cmy = (my - y0 - tab.panY) / tab.zoom;
+    float pulse = (float) (0.5 + 0.5 * Math.sin(Util.getMillis() / 250.0));
 
     for (AdvancementNode node : tab.nodes) {
       if (!visible(tab, node)) continue;
       int x = nx(tab, node),
         y = ny(tab, node);
-      drawNode(g, tab, node, display(node), x, y);
+      DisplayInfo d = display(node);
+      if (recentlyCompleted(node)) {
+        int accent = tab.style.accent(node.holder().id(), d.getType());
+        g.renderOutline(
+          x - 3,
+          y - 3,
+          NODE + 6,
+          NODE + 6,
+          withAlpha(accent, 0x40 + Math.round(0xA0 * pulse))
+        );
+      }
+      drawNode(g, tab, node, d, x, y);
+      NeoForge.EVENT_BUS.post(
+        new AdvancementScreenEvent.RenderNode(
+          this,
+          node,
+          g,
+          x,
+          y,
+          NODE,
+          done(node)
+        )
+      );
       if (
         mouseIn && cmx >= x && cmx < x + NODE && cmy >= y && cmy < y + NODE
       ) hovered = node;
@@ -742,117 +1128,63 @@ public class ModAdvancementScreen
   }
 
   private static void drawConnector(
-    GuiGraphics g,
+    LineRenderer lines,
     AdvTab tab,
     AdvancementNode from,
     AdvancementNode to,
     int color,
     boolean dashed
   ) {
-    int w = tab.style.lineWidth();
-    int lo = w / 2,
-      hi = w - lo;
-    int px = nx(tab, from) + NODE / 2,
-      py = ny(tab, from) + NODE / 2;
-    int cx = nx(tab, to) + NODE / 2,
-      cy = ny(tab, to) + NODE / 2;
+    float width = tab.style.lineWidth();
+    float dash = dashed ? DASH : 0f;
+    float px = nx(tab, from) + NODE / 2f,
+      py = ny(tab, from) + NODE / 2f;
+    float cx = nx(tab, to) + NODE / 2f,
+      cy = ny(tab, to) + NODE / 2f;
 
     switch (tab.style.lineStyle()) {
-      case STRAIGHT -> {
-        int steps = Math.max(1, Math.max(Math.abs(cx - px), Math.abs(cy - py)));
-        for (int i = 0; i <= steps; i++) {
-          if (dashed && (i / DASH) % 2 == 1) continue;
-          float t = i / (float) steps;
-          dot(
-            g,
-            px + Math.round((cx - px) * t),
-            py + Math.round((cy - py) * t),
-            lo,
-            hi,
-            color
-          );
-        }
-      }
+      case STRAIGHT -> lines.polyline(
+        new float[] { px, py, cx, cy },
+        width,
+        color,
+        dash,
+        false
+      );
       case CURVED -> {
         // Cubic bezier, leaving the parent and entering the child horizontally
         float midX = (px + cx) / 2f;
-        int steps = Math.max(1, Math.abs(cx - px) + Math.abs(cy - py));
+        int steps = Mth.clamp(
+          (int) ((Math.abs(cx - px) + Math.abs(cy - py)) / 6f),
+          8,
+          48
+        );
+        float[] points = new float[(steps + 1) * 2];
         for (int i = 0; i <= steps; i++) {
-          if (dashed && (i / DASH) % 2 == 1) continue;
           float t = i / (float) steps,
             u = 1 - t;
-          float x =
+          points[i * 2] =
             u * u * u * px +
             3 * u * u * t * midX +
             3 * u * t * t * midX +
             t * t * t * cx;
-          float y =
+          points[i * 2 + 1] =
             u * u * u * py +
             3 * u * u * t * py +
             3 * u * t * t * cy +
             t * t * t * cy;
-          dot(g, Math.round(x), Math.round(y), lo, hi, color);
         }
+        lines.polyline(points, width, color, dash, false);
       }
       case ELBOW -> {
-        int mid = nx(tab, to) - Math.round(tab.style.spacing().x - NODE) / 2;
-        hLine(g, px, mid, py, lo, hi, color, dashed);
-        vLine(g, mid, py, cy, lo, hi, color, dashed);
-        hLine(g, mid, cx, cy, lo, hi, color, dashed);
+        float mid = nx(tab, to) - Math.round(tab.style.spacing().x - NODE) / 2;
+        lines.polyline(
+          new float[] { px, py, mid, py, mid, cy, cx, cy },
+          width,
+          color,
+          dash,
+          true
+        );
       }
-    }
-  }
-
-  private static void dot(
-    GuiGraphics g,
-    int x,
-    int y,
-    int lo,
-    int hi,
-    int color
-  ) {
-    g.fill(x - lo, y - lo, x + hi, y + hi, color);
-  }
-
-  private static void hLine(
-    GuiGraphics g,
-    int x0,
-    int x1,
-    int y,
-    int lo,
-    int hi,
-    int color,
-    boolean dashed
-  ) {
-    int a = Math.min(x0, x1),
-      b = Math.max(x0, x1) + hi;
-    if (!dashed) {
-      g.fill(a, y - lo, b, y + hi, color);
-      return;
-    }
-    for (int x = a; x < b; x += DASH * 2) {
-      g.fill(x, y - lo, Math.min(x + DASH, b), y + hi, color);
-    }
-  }
-
-  private static void vLine(
-    GuiGraphics g,
-    int x,
-    int y0,
-    int y1,
-    int lo,
-    int hi,
-    int color,
-    boolean dashed
-  ) {
-    int a = Math.min(y0, y1),
-      b = Math.max(y0, y1) + hi;
-    if (!dashed) {
-      g.fill(x - lo, a, x + hi, b, color);
-      return;
-    }
-    for (int y = a; y < b; y += DASH * 2) {
-      g.fill(x - lo, y, x + hi, Math.min(y + DASH, b), color);
     }
   }
 
@@ -941,7 +1273,7 @@ public class ModAdvancementScreen
           y + 3,
           NODE - 6,
           NODE - 6,
-          (border & 0x00FFFFFF) | 0x80000000
+          withAlpha(border, 0x80)
         );
       }
     }
@@ -963,6 +1295,84 @@ public class ModAdvancementScreen
       x + size - cut / 2,
       y + size - cut / 2,
       color
+    );
+  }
+
+  /** Overview of the whole tree in the canvas corner, when it doesn't fit on screen. */
+  private void renderMinimap(GuiGraphics g) {
+    AdvTab tab = selected;
+    Bounds b = bounds(tab);
+    if (b == null) return;
+    int cw = canvasWidth(),
+      ch = canvasHeight();
+    if (b.width() * tab.zoom <= cw && b.height() * tab.zoom <= ch) return;
+
+    float scale = Math.min(
+      (MINIMAP_W - 8f) / b.width(),
+      (MINIMAP_H - 8f) / b.height()
+    );
+    int w = Math.max(24, Math.round(b.width() * scale) + 8);
+    int h = Math.max(24, Math.round(b.height() * scale) + 8);
+    int x0 = canvasX1() - w - 6,
+      y0 = height - h - 6;
+    int offX = x0 + (w - Math.round(b.width() * scale)) / 2;
+    int offY = y0 + (h - Math.round(b.height() * scale)) / 2;
+    minimap = new Minimap(
+      new Rect(x0, y0, x0 + w, y0 + h),
+      scale,
+      b.minX(),
+      b.minY(),
+      offX,
+      offY
+    );
+
+    g.pose().pushPose();
+    g.pose().translate(0, 0, 300);
+    g.fill(x0, y0, x0 + w, y0 + h, 0xD0101318);
+    g.renderOutline(x0, y0, w, h, EDGE);
+
+    int dot = Math.max(2, Math.round(NODE * scale));
+    for (AdvancementNode node : tab.nodes) {
+      if (!visible(tab, node)) continue;
+      int px = offX + Math.round((nx(tab, node) - b.minX()) * scale);
+      int py = offY + Math.round((ny(tab, node) - b.minY()) * scale);
+      int color = done(node)
+        ? tab.style.accent(node.holder().id(), display(node).getType())
+        : LOCKED;
+      g.fill(px, py, px + dot, py + dot, color);
+    }
+
+    // The part of the tree currently in view
+    float vx0 = (float) ((-tab.panX / tab.zoom - b.minX()) * scale);
+    float vy0 = (float) ((-tab.panY / tab.zoom - b.minY()) * scale);
+    int vx = offX + Math.round(vx0);
+    int vy = offY + Math.round(vy0);
+    int vw = Math.round((cw / tab.zoom) * scale);
+    int vh = Math.round((ch / tab.zoom) * scale);
+    int cx0 = Mth.clamp(vx, x0, x0 + w),
+      cy0 = Mth.clamp(vy, y0, y0 + h);
+    int cx1 = Mth.clamp(vx + vw, x0, x0 + w),
+      cy1 = Mth.clamp(vy + vh, y0, y0 + h);
+    if (cx1 - cx0 > 1 && cy1 - cy0 > 1) g.renderOutline(
+      cx0,
+      cy0,
+      cx1 - cx0,
+      cy1 - cy0,
+      0xC0FFFFFF
+    );
+    g.pose().popPose();
+  }
+
+  /** Centers the camera on the tree position under a point of the minimap. */
+  private void moveToMinimap(double mx, double my) {
+    if (minimap == null || selected == null) return;
+    AdvTab tab = selected;
+    double treeX = minimap.minX() + (mx - minimap.offsetX()) / minimap.scale();
+    double treeY = minimap.minY() + (my - minimap.offsetY()) / minimap.scale();
+    tab.setView(
+      canvasWidth() / 2.0 - treeX * tab.zoom,
+      canvasHeight() / 2.0 - treeY * tab.zoom,
+      tab.zoom
     );
   }
 
@@ -997,6 +1407,10 @@ public class ModAdvancementScreen
 
   private void renderDetails(GuiGraphics g, int mx, int my) {
     AdvancementNode node = focused;
+    if (node != detailsFor) {
+      detailsFor = node;
+      detailsScroll = 0;
+    }
     DisplayInfo d = display(node);
     int x0 = width - DETAILS_W,
       x = x0 + 10,
@@ -1047,6 +1461,21 @@ public class ModAdvancementScreen
       g.drawString(font, line, x, y, TEXT_DIM, false);
       y += 10;
     }
+
+    Instant completed = completedAt(node);
+    if (completed != null) {
+      y += 4;
+      for (FormattedCharSequence line : font.split(
+        Component.translatable(
+          "advancement.customizable_advancements.completed_on",
+          DATE_FORMAT.format(completed)
+        ),
+        w
+      )) {
+        g.drawString(font, line, x, y, TEXT_DIM, false);
+        y += 10;
+      }
+    }
     y += 8;
 
     AdvancementProgress p = progress.get(node.holder());
@@ -1065,6 +1494,7 @@ public class ModAdvancementScreen
           : "advancement.customizable_advancements.pin"
       ),
       accent,
+      false,
       mx,
       my
     );
@@ -1075,6 +1505,7 @@ public class ModAdvancementScreen
         y,
         Component.translatable("advancement.customizable_advancements.lore"),
         accent,
+        false,
         mx,
         my
       );
@@ -1085,6 +1516,7 @@ public class ModAdvancementScreen
       new AdvancementScreenEvent.RenderDetails(this, node, g, x, y, w, mx, my)
     ).getY();
 
+    detailsListHeight = 0;
     if (p == null) return;
 
     g.drawString(
@@ -1097,40 +1529,50 @@ public class ModAdvancementScreen
     );
     y += 12;
 
-    List<String> completed = new ArrayList<>();
-    p.getCompletedCriteria().forEach(completed::add);
+    List<String> completedCriteria = new ArrayList<>();
+    p.getCompletedCriteria().forEach(completedCriteria::add);
     List<String> remaining = new ArrayList<>();
     p.getRemainingCriteria().forEach(remaining::add);
 
-    int total = completed.size() + remaining.size();
-    int shown = 0;
-    for (int i = 0; i < total; i++) {
-      if (y > height - 22 && i < total - 1) {
-        g.drawString(
-          font,
-          "+" + (total - shown) + " more",
-          x,
-          y,
-          TEXT_DIM,
-          false
-        );
-        break;
-      }
-      boolean c = i < completed.size();
+    // Scrollable criteria list
+    int listTop = y,
+      listBottom = Math.max(listTop, height - 6);
+    int total = completedCriteria.size() + remaining.size();
+    detailsListHeight = Math.max(0, listBottom - listTop);
+    double maxScroll = Math.max(0, total * 10 - detailsListHeight);
+    detailsScroll = Mth.clamp(detailsScroll, 0, maxScroll);
+
+    g.enableScissor(x0 + 1, listTop, width, listBottom);
+    int ly = listTop - (int) detailsScroll;
+    for (int i = 0; i < total; i++, ly += 10) {
+      if (ly + 10 < listTop || ly > listBottom) continue;
+      boolean c = i < completedCriteria.size();
       String name = CriterionNames.get(
         node,
-        c ? completed.get(i) : remaining.get(i - completed.size())
+        c
+          ? completedCriteria.get(i)
+          : remaining.get(i - completedCriteria.size())
       );
       g.drawString(
         font,
-        (c ? "✔ " : "✘ ") + font.plainSubstrByWidth(name, w - 12),
+        (c ? "✔ " : "✘ ") + font.plainSubstrByWidth(name, w - 14),
         x,
-        y,
+        ly,
         c ? DONE_GREEN : TEXT_DIM,
         false
       );
-      y += 10;
-      shown++;
+    }
+    g.disableScissor();
+
+    if (maxScroll > 0 && detailsListHeight > 0) {
+      int barH = Math.max(
+        10,
+        (detailsListHeight * detailsListHeight) / (total * 10)
+      );
+      int barY =
+        listTop +
+        (int) (((detailsListHeight - barH) * detailsScroll) / maxScroll);
+      g.fill(width - 4, barY, width - 2, barY + barH, 0x60FFFFFF);
     }
   }
 
@@ -1140,6 +1582,7 @@ public class ModAdvancementScreen
     int y,
     Component label,
     int accent,
+    boolean active,
     int mx,
     int my
   ) {
@@ -1150,24 +1593,51 @@ public class ModAdvancementScreen
       r.y0(),
       r.x1(),
       r.y1(),
-      (accent & 0x00FFFFFF) | (hover ? 0x55000000 : 0x22000000)
+      withAlpha(accent, active ? 0x80 : hover ? 0x55 : 0x22)
     );
     g.renderOutline(r.x0(), r.y0(), r.x1() - r.x0(), r.y1() - r.y0(), accent);
     g.drawString(font, label, x + 5, y + 3, TEXT, false);
     return r;
   }
 
+  private Rect drawButtonRightAligned(
+    GuiGraphics g,
+    int right,
+    int y,
+    Component label,
+    int accent,
+    boolean active,
+    int mx,
+    int my
+  ) {
+    return drawButton(
+      g,
+      right - font.width(label) - 10,
+      y,
+      label,
+      accent,
+      active,
+      mx,
+      my
+    );
+  }
+
   private void togglePin(AdvancementNode node) {
     playClick();
-    if (!Pins.toggle(node.holder().id())) CustomToasts.show(
-      new ItemStack(Items.BARRIER),
-      Component.translatable("toast.customizable_advancements.tracker_full"),
-      Component.translatable(
-        "toast.customizable_advancements.tracker_full.desc",
-        Pins.MAX
-      ),
-      0xFFFF5555
-    );
+    if (!Pins.toggle(node.holder().id())) CustomToasts.builder(
+      new ItemStack(Items.BARRIER)
+    )
+      .header(
+        Component.translatable("toast.customizable_advancements.tracker_full")
+      )
+      .title(
+        Component.translatable(
+          "toast.customizable_advancements.tracker_full.desc",
+          Pins.max()
+        )
+      )
+      .accent(0xFFFF5555)
+      .show();
   }
 
   private void openLore(AdvancementNode node) {
@@ -1187,6 +1657,13 @@ public class ModAdvancementScreen
     minecraft
       .getSoundManager()
       .play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1f));
+  }
+
+  private void switchTab(int direction) {
+    if (orderedTabs.isEmpty()) return;
+    int index = selected == null ? 0 : orderedTabs.indexOf(selected);
+    index = Math.floorMod(index + direction, orderedTabs.size());
+    select(orderedTabs.get(index));
   }
 
   // ---------- input ----------
@@ -1215,21 +1692,56 @@ public class ModAdvancementScreen
       return true;
     }
 
-    if (mx < SIDEBAR_W && my >= TABS_Y) {
-      double ry = my - TABS_Y + sidebarScroll;
-      for (Row row : rows) {
-        if (ry < row.y() || ry >= row.y() + row.h()) continue;
-        if (row.result() != null) {
-          jumpTo(row.tab(), row.result());
-        } else if (row.tab() != null) {
-          select(row.tab());
-        } else {
-          if (!COLLAPSED.remove(row.group())) COLLAPSED.add(row.group());
-          rowsDirty = true;
-        }
-        return true;
+    if (selected != null && my < HEADER_H && mx >= canvasX0()) {
+      if (hideDoneButton != null && hideDoneButton.contains(mx, my)) {
+        playClick();
+        ClientConfig.set(
+          ClientConfig.HIDE_COMPLETED,
+          !ClientConfig.HIDE_COMPLETED.get()
+        );
+      } else if (fitButton != null && fitButton.contains(mx, my)) {
+        playClick();
+        fit(selected, MIN_ZOOM, smooth());
+      } else if (zoomInButton != null && zoomInButton.contains(mx, my)) {
+        playClick();
+        zoomAt(
+          selected,
+          ZOOM_STEP * ZOOM_STEP,
+          canvasWidth() / 2.0,
+          canvasHeight() / 2.0,
+          smooth()
+        );
+      } else if (zoomOutButton != null && zoomOutButton.contains(mx, my)) {
+        playClick();
+        zoomAt(
+          selected,
+          1f / (ZOOM_STEP * ZOOM_STEP),
+          canvasWidth() / 2.0,
+          canvasHeight() / 2.0,
+          smooth()
+        );
       }
-      return false;
+      return true;
+    }
+
+    if (mx < SIDEBAR_W && my >= TABS_Y) {
+      Row row = rowAt(mx, my);
+      if (row == null) return false;
+      if (row.result() != null) {
+        jumpTo(row.tab(), row.result(), smooth());
+      } else if (row.tab() != null) {
+        select(row.tab());
+      } else {
+        if (!COLLAPSED.remove(row.group())) COLLAPSED.add(row.group());
+        rowsDirty = true;
+      }
+      return true;
+    }
+
+    if (button == 0 && overMinimap(mx, my)) {
+      minimapDragging = true;
+      moveToMinimap(mx, my);
+      return true;
     }
 
     if (button == 0 && selected != null && inCanvas(mx, my)) {
@@ -1248,9 +1760,12 @@ public class ModAdvancementScreen
     double dx,
     double dy
   ) {
+    if (minimapDragging) {
+      moveToMinimap(mx, my);
+      return true;
+    }
     if (pressed && selected != null) {
-      selected.panX += dx;
-      selected.panY += dy;
+      selected.setView(selected.panX + dx, selected.panY + dy, selected.zoom);
       dragDistance += Math.abs(dx) + Math.abs(dy);
       return true;
     }
@@ -1259,6 +1774,10 @@ public class ModAdvancementScreen
 
   @Override
   public boolean mouseReleased(double mx, double my, int button) {
+    if (minimapDragging && button == 0) {
+      minimapDragging = false;
+      return true;
+    }
     if (pressed && button == 0) {
       pressed = false;
       if (dragDistance < 3) focused = hovered == focused ? null : hovered;
@@ -1282,18 +1801,18 @@ public class ModAdvancementScreen
       );
       return true;
     }
+    if (focused != null && mx >= width - DETAILS_W) {
+      detailsScroll = Math.max(0, detailsScroll - scrollY * 10);
+      return true;
+    }
     if (selected != null && inCanvas(mx, my)) {
-      float old = selected.zoom;
-      float zoom = Mth.clamp(
-        old * (scrollY > 0 ? 1.15f : 1f / 1.15f),
-        0.4f,
-        2.5f
+      zoomAt(
+        selected,
+        scrollY > 0 ? ZOOM_STEP : 1f / ZOOM_STEP,
+        mx - canvasX0(),
+        my - canvasY0(),
+        false
       );
-      double cx = mx - canvasX0(),
-        cy = my - canvasY0();
-      selected.panX = cx - ((cx - selected.panX) * zoom) / old;
-      selected.panY = cy - ((cy - selected.panY) * zoom) / old;
-      selected.zoom = zoom;
       return true;
     }
     return false;
@@ -1301,13 +1820,112 @@ public class ModAdvancementScreen
 
   @Override
   public boolean keyPressed(int key, int scan, int modifiers) {
-    if (
-      !search.isFocused() &&
-      minecraft.options.keyAdvancements.matches(key, scan)
-    ) {
+    if (search.isFocused()) {
+      if (key == GLFW.GLFW_KEY_ESCAPE) {
+        if (!query.isEmpty()) search.setValue("");
+        search.setFocused(false);
+        setFocused(null);
+        return true;
+      }
+      if (key == GLFW.GLFW_KEY_ENTER || key == GLFW.GLFW_KEY_KP_ENTER) {
+        for (Row row : rows) {
+          if (row.result() != null) {
+            jumpTo(row.tab(), row.result(), smooth());
+            break;
+          }
+        }
+        return true;
+      }
+      return super.keyPressed(key, scan, modifiers);
+    }
+
+    if (key == GLFW.GLFW_KEY_F && hasControlDown()) {
+      setFocused(search);
+      search.setFocused(true);
+      return true;
+    }
+    if (key == GLFW.GLFW_KEY_ESCAPE) {
+      if (!query.isEmpty()) {
+        search.setValue("");
+        return true;
+      }
+      if (focused != null) {
+        focused = null;
+        return true;
+      }
+      return super.keyPressed(key, scan, modifiers);
+    }
+    if (minecraft.options.keyAdvancements.matches(key, scan)) {
       onClose();
       return true;
     }
+
+    if (key == GLFW.GLFW_KEY_PAGE_UP) {
+      switchTab(-1);
+      return true;
+    }
+    if (key == GLFW.GLFW_KEY_PAGE_DOWN) {
+      switchTab(1);
+      return true;
+    }
+
+    AdvTab tab = selected;
+    if (tab != null) {
+      double cx = canvasWidth() / 2.0,
+        cy = canvasHeight() / 2.0;
+      switch (key) {
+        case GLFW.GLFW_KEY_LEFT -> {
+          pan(tab, PAN_STEP, 0);
+          return true;
+        }
+        case GLFW.GLFW_KEY_RIGHT -> {
+          pan(tab, -PAN_STEP, 0);
+          return true;
+        }
+        case GLFW.GLFW_KEY_UP -> {
+          pan(tab, 0, PAN_STEP);
+          return true;
+        }
+        case GLFW.GLFW_KEY_DOWN -> {
+          pan(tab, 0, -PAN_STEP);
+          return true;
+        }
+        case GLFW.GLFW_KEY_EQUAL, GLFW.GLFW_KEY_KP_ADD -> {
+          zoomAt(tab, ZOOM_STEP, cx, cy, smooth());
+          return true;
+        }
+        case GLFW.GLFW_KEY_MINUS, GLFW.GLFW_KEY_KP_SUBTRACT -> {
+          zoomAt(tab, 1f / ZOOM_STEP, cx, cy, smooth());
+          return true;
+        }
+        case GLFW.GLFW_KEY_HOME -> {
+          fit(tab, MIN_ZOOM, smooth());
+          return true;
+        }
+        default -> {
+        }
+      }
+    }
     return super.keyPressed(key, scan, modifiers);
+  }
+
+  private void pan(AdvTab tab, double dx, double dy) {
+    tab.moveTo(
+      tab.targetX() + dx,
+      tab.targetY() + dy,
+      tab.targetZoom(),
+      smooth()
+    );
+  }
+
+  /** Typing a letter or digit anywhere starts a search. */
+  @Override
+  public boolean charTyped(char c, int modifiers) {
+    if (!search.isFocused() && Character.isLetterOrDigit(c)) {
+      setFocused(search);
+      search.setFocused(true);
+      return search.charTyped(c, modifiers);
+    }
+    return super.charTyped(c, modifiers);
   }
 }

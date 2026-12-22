@@ -1,6 +1,11 @@
 {
   "screen.customizable_advancements.advancements.search": "Search...",
   "screen.customizable_advancements.advancements.no_results": "No matches",
+  "screen.customizable_advancements.advancements.total": "All tabs",
+  "screen.customizable_advancements.advancements.tab_progress": "%s / %s complete (%s%%)",
+  "screen.customizable_advancements.advancements.fit": "Fit",
+  "screen.customizable_advancements.advancements.hide_done": "Hide done",
+  "screen.customizable_advancements.advancements.show_done": "Show done",
 
   "toast.customizable_advancements.task": "ADVANCEMENT UNLOCKED",
   "toast.customizable_advancements.goal": "GOAL REACHED",
@@ -15,10 +20,17 @@
   "advancement.customizable_advancements.type.challenge": "CHALLENGE",
   "advancement.customizable_advancements.complete": "Complete",
   "advancement.customizable_advancements.incomplete": "In progress",
+  "advancement.customizable_advancements.completed_on": "Completed %s",
   "advancement.customizable_advancements.criteria": "Criteria",
   "advancement.customizable_advancements.pin": "Pin",
   "advancement.customizable_advancements.unpin": "Unpin",
   "advancement.customizable_advancements.lore": "Lore",
+
+  "key.categories.customizable_advancements": "Customizable Advancements",
+  "key.customizable_advancements.toggle_tracker": "Show/hide pinned tracker",
+  "key.customizable_advancements.open_pinned": "Open pinned advancement",
+  "message.customizable_advancements.tracker_shown": "Pinned tracker shown",
+  "message.customizable_advancements.tracker_hidden": "Pinned tracker hidden",
 
   "customizable_advancements.configuration.title": "Customizable Advancements",
   "customizable_advancements.configuration.toasts": "Toasts",
@@ -26,10 +38,19 @@
   "customizable_advancements.configuration.replaceRecipeToasts": "Redesigned recipe toasts",
   "customizable_advancements.configuration.showRecipeToasts": "Show recipe toasts",
   "customizable_advancements.configuration.compactToasts": "Compact toasts",
+  "customizable_advancements.configuration.showDescriptions": "Show descriptions",
   "customizable_advancements.configuration.durationMultiplier": "Toast duration",
   "customizable_advancements.configuration.screen": "Advancement screen",
   "customizable_advancements.configuration.hideCompleted": "Hide completed",
+  "customizable_advancements.configuration.smoothCamera": "Smooth camera",
+  "customizable_advancements.configuration.showMinimap": "Minimap",
+  "customizable_advancements.configuration.rememberView": "Remember each tab's view",
+  "customizable_advancements.configuration.highlightRecentMinutes": "Highlight recent (minutes)",
   "customizable_advancements.configuration.tracker": "Tracker",
   "customizable_advancements.configuration.showTracker": "Show pinned tracker",
-  "customizable_advancements.configuration.trackerSide": "Tracker side"
+  "customizable_advancements.configuration.trackerSide": "Tracker side",
+  "customizable_advancements.configuration.trackerY": "Tracker height",
+  "customizable_advancements.configuration.trackerScale": "Tracker size",
+  "customizable_advancements.configuration.maxPins": "Max pinned",
+  "customizable_advancements.configuration.criteriaShown": "Criteria shown"
 }

@@ -13,7 +13,7 @@ import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.world.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
 
-/** The library's toast look: icon, accent header, title, scan sweep and timer bar. */
+/** The library's toast look: icon, accent header, title, optional description, scan sweep and timer bar. */
 public class StyledToast implements Toast {
   static final int WIDTH = 200;
   static final int HEIGHT = 40;
@@ -25,6 +25,7 @@ public class StyledToast implements Toast {
   private final ItemStack icon;
   private final Component header;
   private final Component title;
+  private final @Nullable Component description;
   private final int accent;
   private final long durationMs;
   private final @Nullable SoundEvent sound;
@@ -39,9 +40,22 @@ public class StyledToast implements Toast {
     long durationMs,
     @Nullable SoundEvent sound
   ) {
+    this(icon, header, title, null, accent, durationMs, sound);
+  }
+
+  public StyledToast(
+    ItemStack icon,
+    Component header,
+    Component title,
+    @Nullable Component description,
+    int accent,
+    long durationMs,
+    @Nullable SoundEvent sound
+  ) {
     this.icon = icon;
     this.header = header;
     this.title = title;
+    this.description = description;
     this.accent = accent;
     this.durationMs = durationMs;
     this.sound = sound;
@@ -72,6 +86,18 @@ public class StyledToast implements Toast {
         30,
         (h - 8) / 2,
         0xFFFFFFFF,
+        false
+      );
+    } else if (description != null) {
+      g.renderFakeItem(icon, 10, 12);
+      g.drawString(font, header, 32, 5, accent, false);
+      g.drawString(font, trim(font, title, w - 40), 32, 16, 0xFFFFFFFF, false);
+      g.drawString(
+        font,
+        trim(font, description, w - 40),
+        32,
+        27,
+        0xFF8A93A3,
         false
       );
     } else {

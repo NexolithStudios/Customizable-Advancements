@@ -13,6 +13,7 @@ authors="Nexolith Studios"
 displayTest="IGNORE_ALL_VERSION"
 description='''
 A redesigned advancement screen and toasts, with fully customizable tabs.
+Search every tab, pin advancements to a HUD tracker, read lore pages, and zoom around big trees with a minimap.
 Mods style their tabs with a datagen builder; resource packs can restyle any tab, vanilla included.
 '''
 

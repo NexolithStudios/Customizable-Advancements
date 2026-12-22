@@ -2,12 +2,15 @@ package com.nexolith.customizableadvancements.api;
 
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.DataResult;
+import com.mojang.serialization.MapCodec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import net.minecraft.advancements.AdvancementType;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.sounds.SoundEvent;
 import net.minecraft.util.StringRepresentable;
 import net.minecraft.world.phys.Vec2;
 
@@ -32,7 +35,8 @@ public record TabStyle(
   Map<ResourceLocation, Vec2> positions,
   Optional<String> group,
   Map<ResourceLocation, NodeStyle> nodes,
-  boolean dashLocked
+  boolean dashLocked,
+  ToastStyle toast
 ) {
   public static final int DEFAULT_ORDER = 1000;
   public static final Vec2 DEFAULT_SPACING = new Vec2(34, 30);
@@ -49,56 +53,14 @@ public record TabStyle(
     v -> List.of(v.x, v.y)
   );
 
+  /**
+   * The JSON is one flat object. RecordCodecBuilder takes at most 16 fields, so the codec
+   * is two flattened halves (Look and Layout) that read and write the same object.
+   */
   public static final Codec<TabStyle> CODEC = RecordCodecBuilder.create(i ->
     i
-      .group(
-        Codec.INT.optionalFieldOf("order", DEFAULT_ORDER).forGetter(
-          TabStyle::order
-        ),
-        COLOR.optionalFieldOf("background_color", 0xFF0C0E12).forGetter(
-          TabStyle::backgroundColor
-        ),
-        Layer.CODEC.listOf()
-          .optionalFieldOf("layers", List.of())
-          .forGetter(TabStyle::layers),
-        Codec.floatRange(0f, 1f)
-          .optionalFieldOf("darken", 0.72f)
-          .forGetter(TabStyle::darken),
-        COLOR.optionalFieldOf("line_color", 0xFF4A505C).forGetter(
-          TabStyle::lineColor
-        ),
-        COLOR.optionalFieldOf("line_done_color").forGetter(
-          TabStyle::lineDoneColor
-        ),
-        Codec.intRange(1, 6)
-          .optionalFieldOf("line_width", 2)
-          .forGetter(TabStyle::lineWidth),
-        LineStyle.CODEC.optionalFieldOf(
-          "line_style",
-          LineStyle.ELBOW
-        ).forGetter(TabStyle::lineStyle),
-        Codec.unboundedMap(Codec.STRING, COLOR)
-          .optionalFieldOf("accents", Map.of())
-          .forGetter(TabStyle::accents),
-        Codec.unboundedMap(Codec.STRING, FrameSprites.CODEC)
-          .optionalFieldOf("frames", Map.of())
-          .forGetter(TabStyle::frames),
-        COLOR.optionalFieldOf("title_color").forGetter(TabStyle::titleColor),
-        VEC2.optionalFieldOf("spacing", DEFAULT_SPACING).forGetter(
-          TabStyle::spacing
-        ),
-        Codec.unboundedMap(ResourceLocation.CODEC, VEC2)
-          .optionalFieldOf("positions", Map.of())
-          .forGetter(TabStyle::positions),
-        Codec.STRING.optionalFieldOf("group").forGetter(TabStyle::group),
-        Codec.unboundedMap(ResourceLocation.CODEC, NodeStyle.CODEC)
-          .optionalFieldOf("nodes", Map.of())
-          .forGetter(TabStyle::nodes),
-        Codec.BOOL.optionalFieldOf("dash_locked", false).forGetter(
-          TabStyle::dashLocked
-        )
-      )
-      .apply(i, TabStyle::new)
+      .group(Look.CODEC.forGetter(Look::of), Layout.CODEC.forGetter(Layout::of))
+      .apply(i, TabStyle::combine)
   );
 
   public static final TabStyle DEFAULT = new TabStyle(
@@ -117,8 +79,146 @@ public record TabStyle(
     Map.of(),
     Optional.empty(),
     Map.of(),
-    false
+    false,
+    ToastStyle.DEFAULT
   );
+
+  private static TabStyle combine(Look look, Layout layout) {
+    return new TabStyle(
+      look.order(),
+      look.backgroundColor(),
+      look.layers(),
+      look.darken(),
+      look.lineColor(),
+      look.lineDoneColor(),
+      look.lineWidth(),
+      look.lineStyle(),
+      layout.accents(),
+      layout.frames(),
+      look.titleColor(),
+      layout.spacing(),
+      layout.positions(),
+      layout.group(),
+      layout.nodes(),
+      look.dashLocked(),
+      layout.toast()
+    );
+  }
+
+  /** Background, lines and title color. */
+  private record Look(
+    int order,
+    int backgroundColor,
+    List<Layer> layers,
+    float darken,
+    int lineColor,
+    Optional<Integer> lineDoneColor,
+    int lineWidth,
+    LineStyle lineStyle,
+    boolean dashLocked,
+    Optional<Integer> titleColor
+  ) {
+    static final MapCodec<Look> CODEC = RecordCodecBuilder.mapCodec(i ->
+      i
+        .group(
+          Codec.INT.optionalFieldOf("order", DEFAULT_ORDER).forGetter(
+            Look::order
+          ),
+          COLOR.optionalFieldOf("background_color", 0xFF0C0E12).forGetter(
+            Look::backgroundColor
+          ),
+          Layer.CODEC.listOf()
+            .optionalFieldOf("layers", List.of())
+            .forGetter(Look::layers),
+          Codec.floatRange(0f, 1f)
+            .optionalFieldOf("darken", 0.72f)
+            .forGetter(Look::darken),
+          COLOR.optionalFieldOf("line_color", 0xFF4A505C).forGetter(
+            Look::lineColor
+          ),
+          COLOR.optionalFieldOf("line_done_color").forGetter(
+            Look::lineDoneColor
+          ),
+          Codec.intRange(1, 6)
+            .optionalFieldOf("line_width", 2)
+            .forGetter(Look::lineWidth),
+          LineStyle.CODEC.optionalFieldOf(
+            "line_style",
+            LineStyle.ELBOW
+          ).forGetter(Look::lineStyle),
+          Codec.BOOL.optionalFieldOf("dash_locked", false).forGetter(
+            Look::dashLocked
+          ),
+          COLOR.optionalFieldOf("title_color").forGetter(Look::titleColor)
+        )
+        .apply(i, Look::new)
+    );
+
+    static Look of(TabStyle s) {
+      return new Look(
+        s.order(),
+        s.backgroundColor(),
+        s.layers(),
+        s.darken(),
+        s.lineColor(),
+        s.lineDoneColor(),
+        s.lineWidth(),
+        s.lineStyle(),
+        s.dashLocked(),
+        s.titleColor()
+      );
+    }
+  }
+
+  /** Node look, layout, sidebar group and toasts. */
+  private record Layout(
+    Map<String, Integer> accents,
+    Map<String, FrameSprites> frames,
+    Vec2 spacing,
+    Map<ResourceLocation, Vec2> positions,
+    Optional<String> group,
+    Map<ResourceLocation, NodeStyle> nodes,
+    ToastStyle toast
+  ) {
+    static final MapCodec<Layout> CODEC = RecordCodecBuilder.mapCodec(i ->
+      i
+        .group(
+          Codec.unboundedMap(Codec.STRING, COLOR)
+            .optionalFieldOf("accents", Map.of())
+            .forGetter(Layout::accents),
+          Codec.unboundedMap(Codec.STRING, FrameSprites.CODEC)
+            .optionalFieldOf("frames", Map.of())
+            .forGetter(Layout::frames),
+          VEC2.optionalFieldOf("spacing", DEFAULT_SPACING).forGetter(
+            Layout::spacing
+          ),
+          Codec.unboundedMap(ResourceLocation.CODEC, VEC2)
+            .optionalFieldOf("positions", Map.of())
+            .forGetter(Layout::positions),
+          Codec.STRING.optionalFieldOf("group").forGetter(Layout::group),
+          Codec.unboundedMap(ResourceLocation.CODEC, NodeStyle.CODEC)
+            .optionalFieldOf("nodes", Map.of())
+            .forGetter(Layout::nodes),
+          ToastStyle.CODEC.optionalFieldOf(
+            "toast",
+            ToastStyle.DEFAULT
+          ).forGetter(Layout::toast)
+        )
+        .apply(i, Layout::new)
+    );
+
+    static Layout of(TabStyle s) {
+      return new Layout(
+        s.accents(),
+        s.frames(),
+        s.spacing(),
+        s.positions(),
+        s.group(),
+        s.nodes(),
+        s.toast()
+      );
+    }
+  }
 
   /** Accent for a frame type: the tab's override, else the built-in defaults. */
   public int accent(AdvancementType type) {
@@ -247,6 +347,45 @@ public record TabStyle(
           )
           .apply(i, FrameSprites::new)
     );
+  }
+
+  /**
+   * Toast text and sounds for this tab's advancements, keyed by frame type
+   * ("task", "goal", "challenge"). Headers are a lang key or plain text.
+   */
+  public record ToastStyle(
+    Map<String, String> headers,
+    Map<String, ResourceLocation> sounds
+  ) {
+    public static final ToastStyle DEFAULT = new ToastStyle(Map.of(), Map.of());
+    public static final Codec<ToastStyle> CODEC = RecordCodecBuilder.create(i ->
+      i
+        .group(
+          Codec.unboundedMap(Codec.STRING, Codec.STRING)
+            .optionalFieldOf("headers", Map.of())
+            .forGetter(ToastStyle::headers),
+          Codec.unboundedMap(Codec.STRING, ResourceLocation.CODEC)
+            .optionalFieldOf("sounds", Map.of())
+            .forGetter(ToastStyle::sounds)
+        )
+        .apply(i, ToastStyle::new)
+    );
+
+    /** Custom header for a frame type, e.g. "SUIT UNLOCKED". */
+    public Optional<Component> header(AdvancementType type) {
+      String text = headers.get(type.getSerializedName());
+      return text == null
+        ? Optional.empty()
+        : Optional.of(Component.translatableWithFallback(text, text));
+    }
+
+    /** Custom unlock sound for a frame type. */
+    public Optional<SoundEvent> sound(AdvancementType type) {
+      ResourceLocation id = sounds.get(type.getSerializedName());
+      return id == null
+        ? Optional.empty()
+        : Optional.of(SoundEvent.createVariableRangeEvent(id));
+    }
   }
 
   /** Per-advancement look, overriding the frame type's accent and frame. */

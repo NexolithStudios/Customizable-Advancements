@@ -7,6 +7,7 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.RegisterClientReloadListenersEvent;
 import net.neoforged.neoforge.client.event.RegisterGuiLayersEvent;
+import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
 import net.neoforged.neoforge.client.gui.VanillaGuiLayers;
 
 @EventBusSubscriber(
@@ -30,6 +31,12 @@ public final class ClientEvents {
       TrackerHud.ID,
       new TrackerHud()
     );
+  }
+
+  @SubscribeEvent
+  static void registerKeys(RegisterKeyMappingsEvent event) {
+    event.register(ClientKeys.TOGGLE_TRACKER);
+    event.register(ClientKeys.OPEN_PINNED);
   }
 
   private ClientEvents() {}

@@ -2,11 +2,13 @@ package com.nexolith.customizableadvancements.api;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.Consumer;
 import net.minecraft.advancements.Advancement;
@@ -16,10 +18,13 @@ import net.minecraft.advancements.AdvancementRewards;
 import net.minecraft.advancements.AdvancementType;
 import net.minecraft.advancements.Criterion;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.sounds.SoundEvent;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.ItemLike;
+import net.minecraft.world.level.storage.loot.LootTable;
 import net.minecraft.world.phys.Vec2;
 import org.jetbrains.annotations.Nullable;
 
@@ -47,6 +52,11 @@ public final class AdvancementTab {
 
   public static Builder builder(ResourceLocation id) {
     return new Builder(id);
+  }
+
+  /** The tab id; advancement ids are "<id>/<name>". */
+  public ResourceLocation id() {
+    return id;
   }
 
   public ResourceLocation rootId() {
@@ -103,17 +113,78 @@ public final class AdvancementTab {
       );
 
       node.criteria.forEach(builder::addCriterion);
-      builder.requirements(
-        node.anyOf
-          ? AdvancementRequirements.Strategy.OR
-          : AdvancementRequirements.Strategy.AND
-      );
-      if (node.xp > 0) builder.rewards(
-        AdvancementRewards.Builder.experience(node.xp)
-      );
+      if (node.requirements != null) {
+        builder.requirements(
+          new AdvancementRequirements(checkRequirements(node))
+        );
+      } else {
+        builder.requirements(
+          node.anyOf
+            ? AdvancementRequirements.Strategy.OR
+            : AdvancementRequirements.Strategy.AND
+        );
+      }
+
+      AdvancementRewards.Builder rewards = new AdvancementRewards.Builder();
+      boolean hasRewards = false;
+      if (node.xp > 0) {
+        rewards.addExperience(node.xp);
+        hasRewards = true;
+      }
+      for (ResourceKey<LootTable> table : node.loot) {
+        rewards.addLootTable(table);
+        hasRewards = true;
+      }
+      for (ResourceLocation recipe : node.recipes) {
+        rewards.addRecipe(recipe);
+        hasRewards = true;
+      }
+      if (node.function != null) {
+        rewards.runs(node.function);
+        hasRewards = true;
+      }
+      if (hasRewards) builder.rewards(rewards);
 
       built.put(node.name, builder.save(saver, nodeId(node.name).toString()));
     }
+  }
+
+  /** Every requirement key must be a criterion, and every criterion must be in a group. */
+  private List<List<String>> checkRequirements(Node node) {
+    Set<String> used = new HashSet<>();
+    for (List<String> group : node.requirements) {
+      if (group.isEmpty()) throw new IllegalStateException(
+        "Advancement '" +
+          node.name +
+          "' in tab " +
+          id +
+          " has an empty requirement group"
+      );
+      for (String key : group) {
+        if (!node.criteria.containsKey(key)) throw new IllegalStateException(
+          "Advancement '" +
+            node.name +
+            "' in tab " +
+            id +
+            " requires criterion '" +
+            key +
+            "', which it doesn't have"
+        );
+        used.add(key);
+      }
+    }
+    for (String key : node.criteria.keySet()) {
+      if (!used.contains(key)) throw new IllegalStateException(
+        "Advancement '" +
+          node.name +
+          "' in tab " +
+          id +
+          " has criterion '" +
+          key +
+          "', which no requirement group uses"
+      );
+    }
+    return node.requirements;
   }
 
   private String langKey(String name) {
@@ -190,6 +261,7 @@ public final class AdvancementTab {
   // ---------- nodes ----------
 
   public static final class Node {
+
     private final String name;
     private final @Nullable String parent;
     private ItemStack icon = new ItemStack(Items.BARRIER);
@@ -201,7 +273,11 @@ public final class AdvancementTab {
     private boolean hidden;
     private final Map<String, Criterion<?>> criteria = new LinkedHashMap<>();
     private boolean anyOf;
+    private @Nullable List<List<String>> requirements;
     private int xp;
+    private final List<ResourceKey<LootTable>> loot = new ArrayList<>();
+    private final List<ResourceLocation> recipes = new ArrayList<>();
+    private @Nullable ResourceLocation function;
     private @Nullable Vec2 position;
     private Optional<Integer> accent = Optional.empty();
     private Optional<TabStyle.FrameSprites> frame = Optional.empty();
@@ -311,6 +387,18 @@ public final class AdvancementTab {
       return this;
     }
 
+    /** No toast (still announced in chat). */
+    public Node noToast() {
+      this.toast = false;
+      return this;
+    }
+
+    /** No chat message (still shows a toast). */
+    public Node noAnnounce() {
+      this.announce = false;
+      return this;
+    }
+
     public Node criterion(String key, Criterion<?> criterion) {
       criteria.put(key, criterion);
       return this;
@@ -355,8 +443,41 @@ public final class AdvancementTab {
       return this;
     }
 
+    /**
+     * Custom requirements: every group must be met, and a group is met by any one of its
+     * criteria. List.of(List.of("a", "b"), List.of("c")) means (a or b) and c.
+     */
+    public Node requirements(List<List<String>> groups) {
+      List<List<String>> copy = new ArrayList<>();
+      for (List<String> group : groups) copy.add(List.copyOf(group));
+      this.requirements = List.copyOf(copy);
+      return this;
+    }
+
+    /** Experience reward. */
     public Node xp(int amount) {
+      if (amount < 0) throw new IllegalArgumentException(
+        "xp must be 0 or more, got " + amount + " on '" + name + "'"
+      );
       this.xp = amount;
+      return this;
+    }
+
+    /** Loot table reward, given when completed. */
+    public Node loot(ResourceKey<LootTable> table) {
+      loot.add(table);
+      return this;
+    }
+
+    /** Recipe reward, unlocked when completed. */
+    public Node recipe(ResourceLocation recipe) {
+      recipes.add(recipe);
+      return this;
+    }
+
+    /** Function reward, run as the player when completed. */
+    public Node function(ResourceLocation function) {
+      this.function = function;
       return this;
     }
 
@@ -370,6 +491,7 @@ public final class AdvancementTab {
   // ---------- builder ----------
 
   public static final class Builder {
+
     private final ResourceLocation id;
     private ResourceLocation background = ResourceLocation.withDefaultNamespace(
       "textures/gui/advancements/backgrounds/stone.png"
@@ -389,7 +511,11 @@ public final class AdvancementTab {
     private Vec2 spacing = TabStyle.DEFAULT_SPACING;
     private Optional<String> group = Optional.empty();
     private boolean dashLocked;
+    private final Map<String, String> toastHeaders = new LinkedHashMap<>();
+    private final Map<String, ResourceLocation> toastSounds =
+      new LinkedHashMap<>();
     private final List<Node> nodes = new ArrayList<>();
+    private final Set<String> names = new HashSet<>();
 
     private Builder(ResourceLocation id) {
       this.id = id;
@@ -481,6 +607,22 @@ public final class AdvancementTab {
       return this;
     }
 
+    /** Toast header for a frame type, e.g. toastHeader(TASK, "SUIT UNLOCKED"). A lang key or plain text. */
+    public Builder toastHeader(AdvancementType type, String header) {
+      toastHeaders.put(type.getSerializedName(), header);
+      return this;
+    }
+
+    /** Sound played when an advancement of this frame type is completed. */
+    public Builder toastSound(AdvancementType type, ResourceLocation sound) {
+      toastSounds.put(type.getSerializedName(), sound);
+      return this;
+    }
+
+    public Builder toastSound(AdvancementType type, SoundEvent sound) {
+      return toastSound(type, sound.getLocation());
+    }
+
     /** Pixels per grid column/row (default 34 x 30). */
     public Builder spacing(float x, float y) {
       this.spacing = new Vec2(x, y);
@@ -492,17 +634,49 @@ public final class AdvancementTab {
       if (!nodes.isEmpty()) throw new IllegalStateException(
         "root() must be called before node() in tab " + id
       );
-      Node node = new Node("root", null);
+      Node node = newNode("root", null);
       setup.accept(node);
       nodes.add(node);
       return this;
     }
 
+    /** An advancement under parent, which must be defined before it ("root" for the root). */
     public Builder node(String name, String parent, Consumer<Node> setup) {
-      Node node = new Node(name, parent);
+      if (nodes.isEmpty()) throw new IllegalStateException(
+        "root() must be called before node('" + name + "') in tab " + id
+      );
+      Node node = newNode(name, parent);
       setup.accept(node);
       nodes.add(node);
       return this;
+    }
+
+    private Node newNode(String name, @Nullable String parent) {
+      if (
+        !ResourceLocation.isValidPath(name)
+      ) throw new IllegalArgumentException(
+        "Invalid advancement name '" +
+          name +
+          "' in tab " +
+          id +
+          ", use only a-z 0-9 _ - . /"
+      );
+      if (names.contains(name)) throw new IllegalArgumentException(
+        "Duplicate advancement name '" + name + "' in tab " + id
+      );
+      if (parent != null && !names.contains(parent)) {
+        throw new IllegalArgumentException(
+          "Advancement '" +
+            name +
+            "' in tab " +
+            id +
+            " has parent '" +
+            parent +
+            "', which isn't defined before it"
+        );
+      }
+      names.add(name);
+      return new Node(name, parent);
     }
 
     public AdvancementTab build() {
@@ -538,7 +712,11 @@ public final class AdvancementTab {
         Map.copyOf(positions),
         group,
         Map.copyOf(nodeStyles),
-        dashLocked
+        dashLocked,
+        new TabStyle.ToastStyle(
+          Map.copyOf(toastHeaders),
+          Map.copyOf(toastSounds)
+        )
       );
       return new AdvancementTab(id, background, style, List.copyOf(nodes));
     }

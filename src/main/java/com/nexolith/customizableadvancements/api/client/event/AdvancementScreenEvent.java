@@ -8,7 +8,6 @@ import net.neoforged.bus.api.ICancellableEvent;
 
 /** Fired on NeoForge.EVENT_BUS (client only) by the Customizable Advancements screen. */
 public abstract class AdvancementScreenEvent extends Event {
-
   private final Screen screen;
   private final AdvancementNode node;
 
@@ -85,6 +84,57 @@ public abstract class AdvancementScreenEvent extends Event {
     /** Moves the next content (other mods' and the criteria list) down. */
     public void addHeight(int height) {
       y += height;
+    }
+  }
+
+  /**
+   * Draw on top of one advancement in the tree, e.g. a badge. Fired after the node is drawn,
+   * in tree coordinates (the screen's pan and zoom are already applied): the node's frame
+   * covers getX()/getY() to getX() + getSize(), getY() + getSize().
+   */
+  public static class RenderNode extends AdvancementScreenEvent {
+
+    private final GuiGraphics graphics;
+    private final int x;
+    private final int y;
+    private final int size;
+    private final boolean completed;
+
+    public RenderNode(
+      Screen screen,
+      AdvancementNode node,
+      GuiGraphics graphics,
+      int x,
+      int y,
+      int size,
+      boolean completed
+    ) {
+      super(screen, node);
+      this.graphics = graphics;
+      this.x = x;
+      this.y = y;
+      this.size = size;
+      this.completed = completed;
+    }
+
+    public GuiGraphics getGraphics() {
+      return graphics;
+    }
+
+    public int getX() {
+      return x;
+    }
+
+    public int getY() {
+      return y;
+    }
+
+    public int getSize() {
+      return size;
+    }
+
+    public boolean isCompleted() {
+      return completed;
     }
   }
 

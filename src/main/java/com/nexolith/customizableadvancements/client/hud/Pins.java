@@ -4,6 +4,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonParser;
 import com.mojang.logging.LogUtils;
+import com.nexolith.customizableadvancements.client.ClientConfig;
 import java.io.IOException;
 import java.io.Reader;
 import java.nio.file.Files;
@@ -17,7 +18,8 @@ import org.slf4j.Logger;
 
 /** Advancements pinned to the HUD tracker, saved to config/customizable_advancements_pins.json. */
 public final class Pins {
-  public static final int MAX = 3;
+  /** Upper bound of the maxPins setting; pins past the current setting stay saved but hidden. */
+  private static final int HARD_LIMIT = 10;
   private static final Logger LOGGER = LogUtils.getLogger();
   private static final Set<ResourceLocation> PINNED = new LinkedHashSet<>();
   private static boolean loaded;
@@ -25,6 +27,15 @@ public final class Pins {
   public static Set<ResourceLocation> all() {
     load();
     return Collections.unmodifiableSet(PINNED);
+  }
+
+  /** How many can be pinned at once. */
+  public static int max() {
+    try {
+      return ClientConfig.MAX_PINS.get();
+    } catch (RuntimeException e) {
+      return 3; // config not loaded yet
+    }
   }
 
   public static boolean isPinned(ResourceLocation id) {
@@ -39,7 +50,7 @@ public final class Pins {
       save();
       return true;
     }
-    if (PINNED.size() >= MAX) return false;
+    if (PINNED.size() >= max()) return false;
     PINNED.add(id);
     save();
     return true;
@@ -64,7 +75,7 @@ public final class Pins {
     try (Reader reader = Files.newBufferedReader(file)) {
       for (JsonElement e : JsonParser.parseReader(reader).getAsJsonArray()) {
         ResourceLocation id = ResourceLocation.tryParse(e.getAsString());
-        if (id != null && PINNED.size() < MAX) PINNED.add(id);
+        if (id != null && PINNED.size() < HARD_LIMIT) PINNED.add(id);
       }
     } catch (Exception e) {
       LOGGER.warn("Couldn't read pinned advancements", e);
